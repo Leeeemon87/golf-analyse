@@ -29,7 +29,7 @@ class SwingCaptureManager(
 
         val phase = PoseClassifier.classify(keypoints)
         val bio   = analyzer.analyze(keypoints, bitmap.width, bitmap.height)
-        val score = scorer.compute(bio)
+        val score = scorer.compute(bio, phase)
 
         // 如果该阶段已有，只在新帧分数更高时替换
         val existing = capturedPoses[phase]

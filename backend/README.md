@@ -22,9 +22,59 @@ The Android emulator reaches this service at `http://10.0.2.2:8000`.
 - `GET /health`
 - `POST /analyze?pro=Rory%20McIlroy`
   - multipart field: `video`
-  - `pro` can be `Nelly Korda`, `Rory McIlroy`, or `Tiger Woods`.
+  - `pro` can be any supported player in `PRO_STANDARDS`.
+- `POST /pro-reference?pro=Rory%20McIlroy&mode=video`
+  - multipart field: `file`
+  - `mode=image` imports an eight-frame sequence image.
+  - `mode=video` extracts eight standard action stills from a pro swing video.
 
 The backend returns the selected swing frames, biomechanics, scores, a sequence summary image, and per-position comparison advice.
+
+Key-frame extraction uses the `wrist-trajectory-v2` pipeline. It preserves the source aspect ratio with letterboxing, maps normalized model coordinates back to the original frame, detects address/top/transition/impact/finish from the wrist trajectory, and keeps all selected phase times inside one monotonic swing window. API responses include `analysisDiagnostics` with the detected anchors and selected timestamps for verification.
+
+Posture scoring uses `phase-reference-v4+sequence-consistency-v1`. Every selected frame is compared with the matching professional phase after torso-scale and aspect-ratio normalization. Static technique combines body-landmark shape (55%), joint angles (30%), and phase-relative biomechanics (15%). Detection quality no longer awards technique points; it controls measurement reliability and total-score weighting instead. Adjacent-phase joint-angle changes contribute 12-20% of phases after the first, so frozen, duplicated, or incorrectly ordered poses cannot score like a coherent swing. Horizontal mirroring supports left-handed swings. A broad 2-D plausibility score is used only when no real local reference frame exists.
+
+`totalScore` is the authoritative session score. Clients must not replace it with the arithmetic mean of phase scores because the session score includes phase importance, reliability, and robust Huber weighting. History trends and personal baselines must only compare records with the same `analysisDiagnostics.algorithmVersion` and professional reference.
+
+Phase targets are stabilized globally before frame extraction. Each target receives a non-overlapping time cell bounded by the midpoints to neighboring targets, preventing independent local searches from selecting crossed or duplicate nodes. The total is a robust weighted result: transition/impact phases carry more importance than early static setup frames, unreliable phases are downweighted, and a Huber factor limits a single bad node without hiding the per-phase weakness. `analysisDiagnostics.scoreAggregation` exposes the raw mean, weighted mean, robust center, effective phase count, and average reliability.
+
+The response also includes a `tempo` object derived from those anchors. It reports backswing, downswing, transition, follow-through and total swing durations, the backswing-to-downswing ratio, a separate tempo score/rating, and actionable rhythm advice. Tempo is intentionally kept separate from the posture score so a timing result does not silently change the biomechanics grade.
+
+New analyses also return a `scoreSummary` object. It makes the result auditable without changing the posture score:
+
+```json
+{
+  "confidence": 95.4,
+  "confidenceLevel": "高",
+  "phaseSpread": 23.0,
+  "consistencyScore": 84.1,
+  "referenceCoverage": 1.0,
+  "analyzedPhaseCount": 12,
+  "strongestPhase": {"phase": "P01", "chineseName": "瞄准站位", "score": 84.0},
+  "weakestPhase": {"phase": "P04", "chineseName": "半程上杆", "score": 61.0},
+  "components": {
+    "poseSimilarity": 74.0,
+    "jointAngles": 73.0,
+    "biomechanics": 67.0,
+    "detectionQuality": 100.0,
+    "sequenceConsistency": 64.7
+  }
+}
+```
+
+Reliability confidence combines swing-anchor confidence (35%), average stage measurement reliability (35%), professional-reference coverage (20%), and analyzed-position coverage (10%). Phase consistency is `100 - 2.5 × population standard deviation`, clamped to 0-100. These fields explain whether the analysis input was reliable; reliability changes a phase's influence on the total but never adds technique points to that phase.
+
+Uploaded user swing videos are kept under:
+
+```text
+backend/assets/uploaded_videos/user_swings/
+```
+
+Imported professional reference source media is kept under each player:
+
+```text
+backend/assets/pro_refs/<player_slug>/source_media/
+```
 
 ## Pro Reference Images
 
@@ -40,6 +90,8 @@ backend/assets/pro_refs/nelly_korda/sequence.jpg
 
 If `sequence.jpg` exists, the backend crops the matching stage. If a specific stage image such as `IMPACT.jpg` exists, it takes priority. Without local files, the backend falls back to a generated pose reference. Runtime remote image downloads are intentionally disabled for speed.
 
+The app can also import professional reference media directly. Image mode stores the selected sequence image and crops it into eight positions. Video mode uses the same timeline/key-frame analysis as uploaded swing videos, saves `P01.jpg` through `P08.jpg`, writes a generated `sequence.jpg`, and stores `reference_meta.json` so later analyses use the imported eight-position reference.
+
 The cropper supports sequence grids. Current defaults are:
 
 - Rory McIlroy: four `1 x 3` part images, 12 total positions
@@ -48,6 +100,9 @@ The cropper supports sequence grids. Current defaults are:
 - Annika Sorenstam: local `1 x 8` when `sequence.jpg/png` is present
 - Stuart Appleby: local `1 x 8` when `sequence.jpg/png` is present
 - Ernie Els: source page configured, local image recommended
+- Tommy Fleetwood: default `1 x 8` video-reference option
+- Adam Scott: default `1 x 8` video-reference option
+- Justin Rose: default `1 x 8` video-reference option
 
 To change a layout, edit `PRO_SEQUENCE_REFS` in `backend/app/main.py` and set `frames`, `rows`, `cols`, and optional `order`.
 

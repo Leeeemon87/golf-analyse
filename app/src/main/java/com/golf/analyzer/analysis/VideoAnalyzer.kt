@@ -78,7 +78,7 @@ class VideoAnalyzer(private val context: Context) {
 
             if (!capturedPoses.containsKey(phase)) {
                 val bio   = analyzer.analyze(keypoints, bitmap.width, bitmap.height)
-                val score = scorer.compute(bio)
+                val score = scorer.compute(bio, phase)
                 val path  = saveBitmap(bitmap, phase)
 
                 capturedPoses[phase] = CapturedPose(

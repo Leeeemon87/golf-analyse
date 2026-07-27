@@ -1,7 +1,9 @@
 import base64
+import json
 import math
 import os
-import tempfile
+import re
+import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -62,6 +64,21 @@ DEFAULT_POSITIONS = [
     {"phase": "P12", "displayName": "Finish", "chineseName": "收势"},
 ]
 
+
+def evenly_spaced_positions(count: int) -> List[Dict[str, str]]:
+    if count <= 0:
+        return []
+    if count >= len(DEFAULT_POSITIONS):
+        return [dict(position) for position in DEFAULT_POSITIONS]
+    if count == 1:
+        return [dict(DEFAULT_POSITIONS[0])]
+    indices = [round(i * (len(DEFAULT_POSITIONS) - 1) / (count - 1)) for i in range(count)]
+    return [dict(DEFAULT_POSITIONS[index]) for index in indices]
+
+
+EIGHT_POSITION_SEQUENCE = evenly_spaced_positions(8)
+SIX_POSITION_SEQUENCE = evenly_spaced_positions(6)
+
 PRO_STANDARDS = {
     "Nelly Korda": {
         "xFactor": 50.0,
@@ -105,6 +122,27 @@ PRO_STANDARDS = {
         "headOffset": 0.09,
         "weightBalance": 0.85,
     },
+    "Tommy Fleetwood": {
+        "xFactor": 50.0,
+        "spineTilt": 17.0,
+        "armSymmetry": 0.93,
+        "headOffset": 0.07,
+        "weightBalance": 0.87,
+    },
+    "Adam Scott": {
+        "xFactor": 52.0,
+        "spineTilt": 16.0,
+        "armSymmetry": 0.94,
+        "headOffset": 0.07,
+        "weightBalance": 0.88,
+    },
+    "Justin Rose": {
+        "xFactor": 51.0,
+        "spineTilt": 17.0,
+        "armSymmetry": 0.93,
+        "headOffset": 0.08,
+        "weightBalance": 0.87,
+    },
 }
 
 PRO_SOURCES = {
@@ -114,6 +152,9 @@ PRO_SOURCES = {
     "Annika Sorenstam": "https://www.oneplanegolfswing.com/golf-instruction/Tour_Pros/Annika_Sorenstam/annika-sorenstam-golf-swing.php",
     "Stuart Appleby": "https://www.oneplanegolfswing.com/golf-instruction/Tour_Pros/Stuart_Appleby/Stuart-Appleby.php",
     "Ernie Els": "https://golftoday.co.uk/swing-easy-hit-hard-ernie-els-swing-sequence/",
+    "Tommy Fleetwood": "https://www.youtube.com/results?search_query=Tommy+Fleetwood+iron+swing+down+the+line+slow+motion",
+    "Adam Scott": "https://www.youtube.com/results?search_query=Adam+Scott+iron+swing+down+the+line+slow+motion",
+    "Justin Rose": "https://www.fogolf.com/368202/justin-rose-golf-swing-2021-iron-driver-dtl-front-on-slow-motion-240fps-4k/",
 }
 
 PRO_SEQUENCE_REFS = {
@@ -186,7 +227,7 @@ PRO_SEQUENCE_REFS = {
         "rows": 1,
         "cols": 8,
         "order": list(range(8)),
-        "positionNames": DEFAULT_POSITIONS[:8],
+        "positionNames": EIGHT_POSITION_SEQUENCE,
     },
     "Stuart Appleby": {
         "sourceUrl": "https://www.oneplanegolfswing.com/golf-instruction/Tour_Pros/Stuart_Appleby/Stuart-Appleby.php",
@@ -194,7 +235,7 @@ PRO_SEQUENCE_REFS = {
         "rows": 1,
         "cols": 8,
         "order": list(range(8)),
-        "positionNames": DEFAULT_POSITIONS[:8],
+        "positionNames": EIGHT_POSITION_SEQUENCE,
     },
     "Ernie Els": {
         "sourceUrl": "https://golftoday.co.uk/swing-easy-hit-hard-ernie-els-swing-sequence/",
@@ -202,9 +243,40 @@ PRO_SEQUENCE_REFS = {
         "rows": 1,
         "cols": 6,
         "order": list(range(6)),
-        "positionNames": DEFAULT_POSITIONS[:6],
+        "positionNames": SIX_POSITION_SEQUENCE,
+    },
+    "Tommy Fleetwood": {
+        "sourceUrl": "https://www.youtube.com/results?search_query=Tommy+Fleetwood+iron+swing+down+the+line+slow+motion",
+        "frames": 8,
+        "rows": 1,
+        "cols": 8,
+        "order": list(range(8)),
+        "positionNames": EIGHT_POSITION_SEQUENCE,
+    },
+    "Adam Scott": {
+        "sourceUrl": "https://www.youtube.com/results?search_query=Adam+Scott+iron+swing+down+the+line+slow+motion",
+        "frames": 8,
+        "rows": 1,
+        "cols": 8,
+        "order": list(range(8)),
+        "positionNames": EIGHT_POSITION_SEQUENCE,
+    },
+    "Justin Rose": {
+        "sourceUrl": "https://www.fogolf.com/368202/justin-rose-golf-swing-2021-iron-driver-dtl-front-on-slow-motion-240fps-4k/",
+        "frames": 8,
+        "rows": 1,
+        "cols": 8,
+        "order": list(range(8)),
+        "positionNames": EIGHT_POSITION_SEQUENCE,
     },
 }
+
+REFERENCE_IMPORT_FRAME_COUNT = 8
+REFERENCE_IMPORT_POSITIONS = evenly_spaced_positions(REFERENCE_IMPORT_FRAME_COUNT)
+REFERENCE_METADATA_FILE = "reference_meta.json"
+UPLOADED_VIDEO_DIR = os.path.join(ROOT_DIR, "backend", "assets", "uploaded_videos", "user_swings")
+PRO_SOURCE_MEDIA_DIR = "source_media"
+UPLOAD_CHUNK_SIZE = 1024 * 1024
 
 PRO_PHASE_NOTES = {
     "Nelly Korda": {
@@ -271,6 +343,36 @@ PRO_PHASE_NOTES = {
         "TOP": "Big shoulder turn with resisting lower body.",
         "TRANSITION": "Lower body leads while arms stay soft.",
     },
+    "Tommy Fleetwood": {
+        "SETUP": "Compact athletic setup with quiet hands and connected arms.",
+        "ADDRESS": "Relaxed posture, arms hanging close to the chest line.",
+        "TAKEAWAY": "One-piece takeaway keeps the club and torso moving together.",
+        "HALF_BACKSWING": "Short, organized arm swing with stable lower body.",
+        "TOP": "Compact top position, controlled wrist set, no excess lift.",
+        "TRANSITION": "Smooth change of direction with body rotation leading.",
+        "HALF_DOWNSWING": "Hands stay in front while the club shallows naturally.",
+        "IMPACT": "Rotates through impact with a firm, connected strike.",
+    },
+    "Adam Scott": {
+        "SETUP": "Balanced textbook posture with neutral spine and soft knees.",
+        "ADDRESS": "Arms hang naturally, shoulders and feet align cleanly.",
+        "TAKEAWAY": "Wide takeaway with strong structure and minimal hand roll.",
+        "HALF_BACKSWING": "Shaft tracks on plane with classic body rotation.",
+        "TOP": "Full but controlled coil, stable head and centered balance.",
+        "TRANSITION": "Lower body starts first while the upper body stays patient.",
+        "HALF_DOWNSWING": "Club returns on a clean plane with steady posture.",
+        "IMPACT": "Strong extension and rotation through the strike.",
+    },
+    "Justin Rose": {
+        "SETUP": "Simple athletic posture with calm arms and balanced weight.",
+        "ADDRESS": "Quiet structure and measured tempo before the takeaway.",
+        "TAKEAWAY": "Club stays in front of the body with connected shoulders.",
+        "HALF_BACKSWING": "Controlled rotation, hands stay organized near the chest.",
+        "TOP": "Efficient top position with a stable center.",
+        "TRANSITION": "Sequenced lower-body lead with patient hands.",
+        "HALF_DOWNSWING": "Body keeps turning as the hands move down in front.",
+        "IMPACT": "Balanced strike with rotation and controlled release.",
+    },
 }
 
 app = FastAPI(title="Golf Analyzer Backend")
@@ -305,6 +407,25 @@ class PickedFrame:
     score: Dict
 
 
+@dataclass(frozen=True)
+class LetterboxTransform:
+    source_width: int
+    source_height: int
+    scale: float
+    pad_x: float
+    pad_y: float
+
+
+@dataclass(frozen=True)
+class SwingAnchors:
+    address_ms: float
+    top_ms: float
+    transition_ms: float
+    impact_ms: float
+    finish_ms: float
+    confidence: float
+
+
 class PoseDetector:
     def __init__(self, model_path: str) -> None:
         if not os.path.exists(model_path):
@@ -315,15 +436,15 @@ class PoseDetector:
         self.output_index = self.interpreter.get_output_details()[0]["index"]
 
     def detect(self, bgr_image: np.ndarray) -> List[Keypoint]:
-        resized = cv2.resize(bgr_image, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_LINEAR)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        model_image, transform = letterbox_for_pose(bgr_image)
+        rgb = cv2.cvtColor(model_image, cv2.COLOR_BGR2RGB)
         input_data = (rgb.astype(np.float32) / 255.0)[None, ...]
         self.interpreter.set_tensor(self.input_index, input_data)
         self.interpreter.invoke()
         output = self.interpreter.get_tensor(self.output_index)[0]
-        return self._parse(output)
+        return self._parse(output, transform)
 
-    def _parse(self, output: np.ndarray) -> List[Keypoint]:
+    def _parse(self, output: np.ndarray, transform: LetterboxTransform) -> List[Keypoint]:
         best_conf = CONF_THRESHOLD
         best_index = -1
         for i in range(NUM_DETECTIONS):
@@ -337,8 +458,11 @@ class PoseDetector:
         keypoints = []
         for k in range(NUM_KEYPOINTS):
             base = 5 + k * 3
-            kp_x = float(output[base][best_index] / INPUT_SIZE)
-            kp_y = float(output[base + 1][best_index] / INPUT_SIZE)
+            kp_x, kp_y = map_pose_point_to_source(
+                float(output[base][best_index]),
+                float(output[base + 1][best_index]),
+                transform,
+            )
             kp_score = float(output[base + 2][best_index])
             keypoints.append(
                 Keypoint(
@@ -348,6 +472,44 @@ class PoseDetector:
                 )
             )
         return keypoints
+
+
+def letterbox_for_pose(image: np.ndarray) -> Tuple[np.ndarray, LetterboxTransform]:
+    source_height, source_width = image.shape[:2]
+    if source_width <= 0 or source_height <= 0:
+        raise ValueError("Pose input image has invalid dimensions")
+    scale = min(INPUT_SIZE / source_width, INPUT_SIZE / source_height)
+    resized_width = max(1, int(round(source_width * scale)))
+    resized_height = max(1, int(round(source_height * scale)))
+    resized = cv2.resize(image, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
+    pad_x = (INPUT_SIZE - resized_width) // 2
+    pad_y = (INPUT_SIZE - resized_height) // 2
+    canvas = np.full((INPUT_SIZE, INPUT_SIZE, 3), 114, dtype=np.uint8)
+    canvas[pad_y:pad_y + resized_height, pad_x:pad_x + resized_width] = resized
+    return canvas, LetterboxTransform(
+        source_width=source_width,
+        source_height=source_height,
+        scale=scale,
+        pad_x=float(pad_x),
+        pad_y=float(pad_y),
+    )
+
+
+def map_pose_point_to_source(
+    raw_x: float,
+    raw_y: float,
+    transform: LetterboxTransform,
+) -> Tuple[float, float]:
+    # This model exports normalized coordinates, while some YOLO TFLite exports
+    # use input pixels. Supporting both avoids silently collapsing nodes at (0, 0).
+    model_x = raw_x * INPUT_SIZE if abs(raw_x) <= 2.0 else raw_x
+    model_y = raw_y * INPUT_SIZE if abs(raw_y) <= 2.0 else raw_y
+    source_x = (model_x - transform.pad_x) / max(transform.scale, 1e-6)
+    source_y = (model_y - transform.pad_y) / max(transform.scale, 1e-6)
+    return (
+        max(0.0, min(1.0, source_x / transform.source_width)),
+        max(0.0, min(1.0, source_y / transform.source_height)),
+    )
 
 
 def analyze_biomechanics(kps: List[Keypoint], img_w: int, img_h: int) -> Dict[str, float]:
@@ -360,13 +522,12 @@ def analyze_biomechanics(kps: List[Keypoint], img_w: int, img_h: int) -> Dict[st
     rhx, rhy = px(12)
     lwx, _ = px(9)
     rwx, _ = px(10)
-    nx, _ = px(0)
     lax, _ = px(15)
     rax, _ = px(16)
 
     shoulder_angle = math.degrees(math.atan2(rsy - lsy, rsx - lsx))
     hip_angle = math.degrees(math.atan2(rhy - lhy, rhx - lhx))
-    x_factor = abs(shoulder_angle - hip_angle)
+    x_factor = circular_angle_distance(shoulder_angle, hip_angle)
 
     hip_mid_x = (lhx + rhx) / 2.0
     hip_mid_y = (lhy + rhy) / 2.0
@@ -376,12 +537,17 @@ def analyze_biomechanics(kps: List[Keypoint], img_w: int, img_h: int) -> Dict[st
 
     l_arm = abs(lsx - lwx)
     r_arm = abs(rsx - rwx)
-    arm_symmetry = 1.0 - abs(l_arm - r_arm) / (max(l_arm, r_arm) + 1e-6)
-    head_offset = abs(nx - sh_mid_x) / (abs(rsx - lsx) + 1e-6)
+    arm_symmetry = max(0.0, min(1.0, 1.0 - abs(l_arm - r_arm) / (max(l_arm, r_arm) + 1e-6)))
+    visible_head_x = [kps[index].x * img_w for index in range(5) if kps[index].score > 0.1]
+    head_mid_x = float(np.mean(visible_head_x)) if visible_head_x else sh_mid_x
+    head_offset = min(2.0, abs(head_mid_x - sh_mid_x) / (abs(rsx - lsx) + 1e-6))
 
     left_dist = abs(lax - hip_mid_x)
     right_dist = abs(rax - hip_mid_x)
-    weight_balance = 1.0 - abs(left_dist - right_dist) / (left_dist + right_dist + 1e-6)
+    weight_balance = max(
+        0.0,
+        min(1.0, 1.0 - abs(left_dist - right_dist) / (left_dist + right_dist + 1e-6)),
+    )
 
     return {
         "xFactor": float(x_factor),
@@ -395,6 +561,10 @@ def analyze_biomechanics(kps: List[Keypoint], img_w: int, img_h: int) -> Dict[st
     }
 
 
+def circular_angle_distance(first: float, second: float) -> float:
+    return abs((first - second + 180.0) % 360.0 - 180.0)
+
+
 def score_metric(value: float, low: float, high: float) -> float:
     if low <= value <= high:
         return 100.0
@@ -403,13 +573,26 @@ def score_metric(value: float, low: float, high: float) -> float:
     return max(0.0, 100.0 - (distance / span) * 60.0)
 
 
+def grade_for_score(score: float) -> str:
+    if score >= 85:
+        return "PRO"
+    if score >= 70:
+        return "ADVANCED"
+    if score >= 55:
+        return "INTER"
+    return "BEGINNER"
+
+
 def compute_score(bio: Dict[str, float]) -> Dict:
+    """Fallback score used only when a real phase reference is unavailable."""
     standards = {
-        "xFactor": (45.0, 60.0, 0.30),
-        "spineTilt": (14.0, 22.0, 0.15),
-        "armSymmetry": (0.85, 1.0, 0.15),
-        "headOffset": (0.0, 0.15, 0.20),
-        "weightBalance": (0.7, 1.0, 0.20),
+        # These are deliberately broad 2-D plausibility bands. A projected
+        # camera view cannot support the old single-frame 45-60 degree rule.
+        "xFactor": (0.0, 70.0, 0.15),
+        "spineTilt": (5.0, 48.0, 0.20),
+        "armSymmetry": (0.45, 1.0, 0.20),
+        "headOffset": (0.0, 1.0, 0.20),
+        "weightBalance": (0.35, 1.0, 0.25),
     }
     details: Dict[str, float] = {}
     total = 0.0
@@ -417,15 +600,6 @@ def compute_score(bio: Dict[str, float]) -> Dict:
         metric_score = score_metric(float(bio.get(key, 0.0)), low, high)
         details[key] = metric_score
         total += metric_score * weight
-
-    if total >= 85:
-        grade = "PRO"
-    elif total >= 70:
-        grade = "ADVANCED"
-    elif total >= 55:
-        grade = "INTER"
-    else:
-        grade = "BEGINNER"
 
     tips = []
     if bio["xFactor"] < 35:
@@ -445,11 +619,427 @@ def compute_score(bio: Dict[str, float]) -> Dict:
     if bio["weightBalance"] < 0.6:
         tips.append("重心平衡不足，关注站距和转移节奏。")
 
-    return {"total": float(total), "grade": grade, "details": details, "tips": tips}
+    return {"total": float(total), "grade": grade_for_score(total), "details": details, "tips": tips}
 
 
-def compare_with_pro(bio: Dict[str, float], pro: str) -> Dict:
-    standard = PRO_STANDARDS.get(pro, PRO_STANDARDS["Rory McIlroy"])
+POSE_LANDMARK_WEIGHTS = {
+    5: 1.3,
+    6: 1.3,
+    7: 1.0,
+    8: 1.0,
+    9: 1.35,
+    10: 1.35,
+    11: 1.3,
+    12: 1.3,
+    13: 0.85,
+    14: 0.85,
+    15: 0.7,
+    16: 0.7,
+}
+
+POSE_ANGLE_TRIPLES = [
+    (5, 7, 9),
+    (6, 8, 10),
+    (7, 5, 11),
+    (8, 6, 12),
+    (5, 11, 13),
+    (6, 12, 14),
+    (11, 13, 15),
+    (12, 14, 16),
+]
+
+
+def calibrated_distance_score(
+    distance: float,
+    soft_tolerance: float,
+    failure_distance: float,
+    exponent: float = 1.0,
+) -> float:
+    """Map a distance to 0-100 while preserving separation in the useful range.
+
+    Tiny deviations inside ``soft_tolerance`` are treated as detector noise.
+    Beyond that band, a convex curve prevents the broad linear v3 mapping from
+    compressing visibly different poses into a narrow score interval.
+    """
+    if not math.isfinite(distance):
+        return 0.0
+    if distance <= soft_tolerance:
+        return 100.0
+    span = max(failure_distance - soft_tolerance, 1e-6)
+    remaining = max(0.0, 1.0 - (distance - soft_tolerance) / span)
+    return float(100.0 * remaining ** max(0.1, exponent))
+
+
+def robust_weighted_distance(distances: List[float], weights: List[float]) -> float:
+    """Blend weighted mean and RMS so one bad joint matters without dominating."""
+    if not distances or len(distances) != len(weights):
+        return float("inf")
+    values = np.asarray(distances, dtype=np.float64)
+    weight_values = np.asarray(weights, dtype=np.float64)
+    valid = np.isfinite(values) & np.isfinite(weight_values) & (weight_values > 0.0)
+    if not np.any(valid):
+        return float("inf")
+    values = values[valid]
+    weight_values = weight_values[valid]
+    total_weight = float(np.sum(weight_values))
+    mean = float(np.sum(values * weight_values) / max(total_weight, 1e-8))
+    rms = float(math.sqrt(np.sum(values * values * weight_values) / max(total_weight, 1e-8)))
+    return mean * 0.68 + rms * 0.32
+
+
+def normalized_pose_points(keypoints: List[Keypoint], aspect_ratio: float) -> Dict[int, np.ndarray]:
+    if len(keypoints) < NUM_KEYPOINTS:
+        return {}
+
+    def point(index: int) -> np.ndarray:
+        return np.array([keypoints[index].x * aspect_ratio, keypoints[index].y], dtype=np.float64)
+
+    required = (5, 6, 11, 12)
+    if any(keypoints[index].score <= 0.1 for index in required):
+        return {}
+    shoulder_mid = (point(5) + point(6)) / 2.0
+    hip_mid = (point(11) + point(12)) / 2.0
+    torso = float(np.linalg.norm(shoulder_mid - hip_mid))
+    shoulder_width = float(np.linalg.norm(point(5) - point(6)))
+    hip_width = float(np.linalg.norm(point(11) - point(12)))
+    scale = max(torso, shoulder_width, hip_width, 1e-4)
+    return {
+        index: (point(index) - hip_mid) / scale
+        for index in POSE_LANDMARK_WEIGHTS
+        if keypoints[index].score > 0.1
+    }
+
+
+def joint_angle(keypoints: List[Keypoint], triple: Tuple[int, int, int], aspect_ratio: float) -> Optional[float]:
+    first, vertex, last = triple
+    if any(index >= len(keypoints) or keypoints[index].score <= 0.1 for index in triple):
+        return None
+    center = np.array([keypoints[vertex].x * aspect_ratio, keypoints[vertex].y], dtype=np.float64)
+    arm_a = np.array([keypoints[first].x * aspect_ratio, keypoints[first].y], dtype=np.float64) - center
+    arm_b = np.array([keypoints[last].x * aspect_ratio, keypoints[last].y], dtype=np.float64) - center
+    denominator = float(np.linalg.norm(arm_a) * np.linalg.norm(arm_b))
+    if denominator <= 1e-8:
+        return None
+    cosine = float(np.clip(np.dot(arm_a, arm_b) / denominator, -1.0, 1.0))
+    return float(math.degrees(math.acos(cosine)))
+
+
+def score_pose_against_reference(
+    keypoints: List[Keypoint],
+    aspect_ratio: float,
+    biomechanics: Dict[str, float],
+    reference_keypoints: List[Keypoint],
+    reference_aspect_ratio: float,
+    reference_biomechanics: Dict[str, float],
+) -> Dict:
+    player_points = normalized_pose_points(keypoints, aspect_ratio)
+    reference_points = normalized_pose_points(reference_keypoints, reference_aspect_ratio)
+    common = sorted(set(player_points).intersection(reference_points))
+    if len(common) < 6:
+        return compute_score(biomechanics)
+
+    def landmark_distance(mirrored: bool) -> float:
+        distances = []
+        weights = []
+        for index in common:
+            player = player_points[index].copy()
+            if mirrored:
+                player[0] *= -1.0
+            confidence = min(keypoints[index].score, reference_keypoints[index].score)
+            weight = POSE_LANDMARK_WEIGHTS[index] * max(0.04, confidence ** 1.5)
+            distances.append(float(np.linalg.norm(player - reference_points[index])))
+            weights.append(weight)
+        return robust_weighted_distance(distances, weights)
+
+    mean_landmark_distance = min(landmark_distance(False), landmark_distance(True))
+    if not math.isfinite(mean_landmark_distance):
+        mean_landmark_distance = 0.85
+    landmark_score = calibrated_distance_score(
+        mean_landmark_distance,
+        soft_tolerance=0.025,
+        failure_distance=0.85,
+        exponent=1.45,
+    )
+
+    angle_differences = []
+    angle_weights = []
+    for triple in POSE_ANGLE_TRIPLES:
+        player_angle = joint_angle(keypoints, triple, aspect_ratio)
+        reference_angle = joint_angle(reference_keypoints, triple, reference_aspect_ratio)
+        if player_angle is not None and reference_angle is not None:
+            angle_differences.append(abs(player_angle - reference_angle))
+            confidence = min(
+                *(keypoints[index].score for index in triple),
+                *(reference_keypoints[index].score for index in triple),
+            )
+            angle_weights.append(max(0.04, confidence ** 1.5))
+    mean_angle_difference = robust_weighted_distance(angle_differences, angle_weights)
+    if not math.isfinite(mean_angle_difference):
+        mean_angle_difference = 65.0
+    angle_score = calibrated_distance_score(
+        mean_angle_difference,
+        soft_tolerance=5.0,
+        failure_distance=65.0,
+        exponent=1.35,
+    )
+
+    tolerances = {
+        "xFactor": 35.0,
+        "spineTilt": 25.0,
+        "armSymmetry": 0.50,
+        "headOffset": 0.80,
+        "weightBalance": 0.55,
+    }
+    bio_scores = []
+    for key, tolerance in tolerances.items():
+        difference = abs(float(biomechanics.get(key, 0.0)) - float(reference_biomechanics.get(key, 0.0)))
+        bio_scores.append(max(0.0, 100.0 * (1.0 - difference / tolerance)))
+    biomechanics_score = float(np.mean(bio_scores))
+    quality_score = min(100.0, pose_quality(keypoints) * 125.0)
+
+    reference_quality = min(1.0, pose_quality(reference_keypoints) / 0.80)
+    player_quality = min(1.0, pose_quality(keypoints) / 0.80)
+    landmark_coverage = min(1.0, len(common) / len(POSE_LANDMARK_WEIGHTS))
+    angle_coverage = min(1.0, len(angle_differences) / len(POSE_ANGLE_TRIPLES))
+    stage_reliability = 100.0 * (
+        min(player_quality, reference_quality) * 0.45
+        + landmark_coverage * 0.35
+        + angle_coverage * 0.20
+    )
+
+    # Detection quality describes whether the measurement is trustworthy. It
+    # must not award technique points, so v4 removes the old +5% quality bonus.
+    total = (
+        landmark_score * 0.55
+        + angle_score * 0.30
+        + biomechanics_score * 0.15
+    )
+    total = max(0.0, min(100.0, total))
+    details = {
+        "poseSimilarity": float(landmark_score),
+        "jointAngles": float(angle_score),
+        "biomechanics": float(biomechanics_score),
+        "detectionQuality": float(quality_score),
+        "stageReliability": float(max(0.0, min(100.0, stage_reliability))),
+        "landmarkDistance": float(mean_landmark_distance),
+        "meanAngleError": float(mean_angle_difference),
+    }
+    tips = []
+    if landmark_score < 55.0:
+        tips.append("整体姿态与该阶段参考差异较大，先对齐躯干、手腕和髋部位置。")
+    if angle_score < 55.0:
+        tips.append("关节角度差异明显，建议慢速练习手臂结构和膝髋配合。")
+    if biomechanics_score < 55.0:
+        tips.append("身体轴线和重心关系偏离参考，优先保持脊柱与髋部稳定。")
+    if quality_score < 45.0:
+        tips.append("本帧识别可信度偏低，建议保证全身入镜、光线充足并减少遮挡。")
+    if not tips:
+        tips.append("该阶段与参考动作较接近，继续保持当前姿态和节奏。")
+    return {"total": float(total), "grade": grade_for_score(total), "details": details, "tips": tips}
+
+
+def score_pose_transition(
+    player_before: List[Keypoint],
+    player_after: List[Keypoint],
+    player_aspect_ratio: float,
+    reference_before: List[Keypoint],
+    reference_after: List[Keypoint],
+    reference_aspect_ratio: float,
+) -> Optional[Dict[str, float]]:
+    """Compare how joint angles change between two adjacent swing phases."""
+    errors = []
+    weights = []
+    mismatch_weight = 0.0
+    direction_weight = 0.0
+    for triple in POSE_ANGLE_TRIPLES:
+        player_start = joint_angle(player_before, triple, player_aspect_ratio)
+        player_end = joint_angle(player_after, triple, player_aspect_ratio)
+        reference_start = joint_angle(reference_before, triple, reference_aspect_ratio)
+        reference_end = joint_angle(reference_after, triple, reference_aspect_ratio)
+        if None in (player_start, player_end, reference_start, reference_end):
+            continue
+
+        player_delta = float(player_end - player_start)
+        reference_delta = float(reference_end - reference_start)
+        confidence = min(
+            *(player_before[index].score for index in triple),
+            *(player_after[index].score for index in triple),
+            *(reference_before[index].score for index in triple),
+            *(reference_after[index].score for index in triple),
+        )
+        weight = max(0.04, confidence ** 1.5)
+        errors.append(abs(player_delta - reference_delta))
+        weights.append(weight)
+
+        if abs(reference_delta) >= 8.0:
+            direction_weight += weight
+            if abs(player_delta) >= 4.0 and player_delta * reference_delta < 0.0:
+                mismatch_weight += weight
+
+    if len(errors) < 4:
+        return None
+
+    transition_error = robust_weighted_distance(errors, weights)
+    transition_score = calibrated_distance_score(
+        transition_error,
+        soft_tolerance=5.0,
+        failure_distance=70.0,
+        exponent=1.30,
+    )
+    mismatch_ratio = mismatch_weight / max(direction_weight, 1e-8)
+    transition_score *= max(0.70, 1.0 - mismatch_ratio * 0.22)
+
+    all_poses = (player_before, player_after, reference_before, reference_after)
+    pose_reliability = min(min(1.0, pose_quality(pose) / 0.80) for pose in all_poses)
+    coverage = min(1.0, len(errors) / len(POSE_ANGLE_TRIPLES))
+    reliability = 100.0 * (pose_reliability * 0.65 + coverage * 0.35)
+    return {
+        "score": float(max(0.0, min(100.0, transition_score))),
+        "error": float(transition_error),
+        "directionMismatch": float(mismatch_ratio),
+        "reliability": float(max(0.0, min(100.0, reliability))),
+    }
+
+
+def apply_sequence_consistency(items: List[Dict]) -> None:
+    """Blend adjacent-phase motion into each phase after the first one."""
+    for index in range(1, len(items)):
+        previous = items[index - 1]
+        current = items[index]
+        required = (
+            "_keypoints",
+            "_referenceKeypoints",
+            "_aspectRatio",
+            "_referenceAspectRatio",
+        )
+        if any(key not in previous or key not in current for key in required):
+            continue
+        transition = score_pose_transition(
+            previous["_keypoints"],
+            current["_keypoints"],
+            float(current["_aspectRatio"]),
+            previous["_referenceKeypoints"],
+            current["_referenceKeypoints"],
+            float(current["_referenceAspectRatio"]),
+        )
+        if transition is None:
+            continue
+
+        score = current.get("score", {})
+        details = score.setdefault("details", {})
+        static_total = float(score.get("total", 0.0))
+        reliability = transition["reliability"] / 100.0
+        blend = 0.12 + 0.08 * reliability
+        total = static_total * (1.0 - blend) + transition["score"] * blend
+        score["total"] = float(max(0.0, min(100.0, total)))
+        score["grade"] = grade_for_score(score["total"])
+        details["staticTotal"] = float(static_total)
+        details["sequenceConsistency"] = float(transition["score"])
+        details["sequenceReliability"] = float(transition["reliability"])
+        details["transitionAngleError"] = float(transition["error"])
+        if transition["score"] < 55.0:
+            score.setdefault("tips", []).append(
+                "相邻阶段的关节变化方向与参考不一致，建议按顺序慢挥并检查转换过程。"
+            )
+        if isinstance(current.get("comparison"), dict):
+            current["comparison"]["score"] = score["total"]
+
+
+PHASE_IMPORTANCE_WEIGHTS = {
+    "P01": 0.65,
+    "P02": 0.75,
+    "P03": 0.90,
+    "P04": 1.00,
+    "P05": 1.05,
+    "P06": 1.15,
+    "P07": 1.20,
+    "P08": 1.15,
+    "P09": 1.20,
+    "P10": 1.30,
+    "P11": 1.00,
+    "P12": 0.85,
+}
+
+
+def weighted_median(values: List[float], weights: List[float]) -> float:
+    pairs = sorted(zip(values, weights), key=lambda pair: pair[0])
+    threshold = sum(weight for _, weight in pairs) * 0.5
+    cumulative = 0.0
+    for value, weight in pairs:
+        cumulative += weight
+        if cumulative >= threshold:
+            return float(value)
+    return float(pairs[-1][0]) if pairs else 0.0
+
+
+def aggregate_swing_score(items: List[Dict]) -> Dict[str, float]:
+    """Reliability- and phase-aware robust aggregation for the swing total."""
+    values = []
+    base_weights = []
+    reliabilities = []
+    for item in items:
+        score = item.get("score")
+        if not isinstance(score, dict):
+            continue
+        value = float(score.get("total", float("nan")))
+        if not math.isfinite(value):
+            continue
+        details = score.get("details", {})
+        has_reference = all(key in details for key in SCORE_COMPONENT_KEYS)
+        if has_reference:
+            reliability = float(details.get("stageReliability", details.get("detectionQuality", 0.0)))
+        else:
+            reliability = min(45.0, float(details.get("detectionQuality", 35.0)))
+        reliability = max(0.0, min(100.0, reliability))
+        phase = str(item.get("phase", ""))
+        importance = PHASE_IMPORTANCE_WEIGHTS.get(phase, 1.0)
+        reliability_weight = 0.30 + 0.70 * (reliability / 100.0) ** 1.5
+        values.append(value)
+        base_weights.append(importance * reliability_weight)
+        reliabilities.append(reliability)
+
+    if not values:
+        return {
+            "totalScore": 0.0,
+            "rawMean": 0.0,
+            "weightedMean": 0.0,
+            "robustCenter": 0.0,
+            "effectivePhaseCount": 0.0,
+            "averageReliability": 0.0,
+        }
+
+    center = weighted_median(values, base_weights)
+    absolute_deviations = [abs(value - center) for value in values]
+    mad = weighted_median(absolute_deviations, base_weights)
+    huber_delta = max(12.0, min(24.0, 8.0 + mad * 2.5))
+    robust_weights = []
+    for value, weight in zip(values, base_weights):
+        residual = abs(value - center)
+        robust_weights.append(weight * min(1.0, huber_delta / max(residual, 1e-8)))
+
+    weight_sum = sum(robust_weights)
+    total_score = sum(value * weight for value, weight in zip(values, robust_weights)) / max(weight_sum, 1e-8)
+    base_weight_sum = sum(base_weights)
+    weighted_mean = sum(value * weight for value, weight in zip(values, base_weights)) / max(base_weight_sum, 1e-8)
+    effective_count = weight_sum ** 2 / max(sum(weight * weight for weight in robust_weights), 1e-8)
+    return {
+        "totalScore": float(max(0.0, min(100.0, total_score))),
+        "rawMean": float(np.mean(values)),
+        "weightedMean": float(weighted_mean),
+        "robustCenter": float(center),
+        "huberDelta": float(huber_delta),
+        "effectivePhaseCount": float(effective_count),
+        "averageReliability": float(np.mean(reliabilities)),
+    }
+
+
+def compare_with_pro(
+    bio: Dict[str, float],
+    pro: str,
+    reference_biomechanics: Optional[Dict[str, float]] = None,
+    similarity_score: Optional[float] = None,
+) -> Dict:
+    standard = reference_biomechanics or PRO_STANDARDS.get(pro, PRO_STANDARDS["Rory McIlroy"])
     deltas = {key: float(bio.get(key, 0.0) - target) for key, target in standard.items()}
 
     # Keep one noisy metric from collapsing the whole comparison to 0.
@@ -467,12 +1057,15 @@ def compare_with_pro(bio: Dict[str, float], pro: str) -> Dict:
         "headOffset": 0.17,
         "weightBalance": 0.17,
     }
-    similarity = 0.0
-    for key, tolerance in tolerances.items():
-        penalty = min(abs(deltas[key]) / tolerance, 1.0)
-        metric_score = (1.0 - penalty) * 100.0
-        similarity += metric_score * weights[key]
-    similarity = max(5.0, min(100.0, similarity))
+    if similarity_score is None:
+        similarity = 0.0
+        for key, tolerance in tolerances.items():
+            penalty = min(abs(deltas[key]) / tolerance, 1.0)
+            metric_score = (1.0 - penalty) * 100.0
+            similarity += metric_score * weights[key]
+        similarity = max(5.0, min(100.0, similarity))
+    else:
+        similarity = max(0.0, min(100.0, float(similarity_score)))
 
     advice = []
     if deltas["xFactor"] < -8:
@@ -492,8 +1085,21 @@ def compare_with_pro(bio: Dict[str, float], pro: str) -> Dict:
 
 
 def pose_quality(keypoints: List[Keypoint]) -> float:
-    scores = [kp.score for kp in keypoints if kp.score > 0.1]
-    return float(sum(scores) / len(scores)) if scores else 0.0
+    body_scores = [keypoints[i].score for i in range(5, min(len(keypoints), 17)) if keypoints[i].score > 0.1]
+    if not body_scores:
+        return 0.0
+    coverage = len(body_scores) / 12.0
+    return float(np.mean(body_scores) * (0.35 + 0.65 * min(1.0, coverage)))
+
+
+def has_usable_pose(keypoints: List[Keypoint]) -> bool:
+    if len(keypoints) < NUM_KEYPOINTS:
+        return False
+    visible = lambda index: keypoints[index].score > 0.1
+    torso_ok = visible(5) and visible(6) and visible(11) and visible(12)
+    hands_ok = visible(9) or visible(10)
+    body_coverage = sum(1 for i in range(5, 17) if visible(i))
+    return torso_ok and hands_ok and body_coverage >= 8 and pose_quality(keypoints) >= 0.28
 
 
 def angle_deg(a: Keypoint, b: Keypoint) -> float:
@@ -552,7 +1158,7 @@ def scan_timeline(capture: cv2.VideoCapture, detector: PoseDetector, duration_ms
                 hip_y=hip_y,
                 shoulder_angle=shoulder_angle,
                 hip_angle=hip_angle,
-                valid=bool(keypoints),
+                valid=has_usable_pose(keypoints),
             )
         )
         t += step_ms
@@ -593,7 +1199,7 @@ def smooth_timeline(samples: List[TimelineSample], radius: int = 2) -> List[Time
     ]
 
 
-def detect_window(samples: List[TimelineSample]) -> Tuple[float, float]:
+def detect_motion_window(samples: List[TimelineSample]) -> Tuple[float, float]:
     valid = [s for s in samples if s.valid]
     if len(valid) < 5:
         return samples[0].time_ms, samples[-1].time_ms
@@ -616,39 +1222,210 @@ def detect_window(samples: List[TimelineSample]) -> Tuple[float, float]:
     return samples[start].time_ms, samples[end].time_ms
 
 
-def build_phase_times(samples: List[TimelineSample], duration_ms: float) -> List[float]:
-    window_start, window_end = detect_window(samples)
-    swing_samples = [s for s in samples if window_start <= s.time_ms <= window_end and s.valid]
-    if not swing_samples:
-        return [duration_ms * (i + 1) / (len(PHASES) + 1) for i in range(len(PHASES))]
+def detect_swing_anchors(samples: List[TimelineSample], duration_ms: float) -> Optional[SwingAnchors]:
+    hands = [sample for sample in samples if sample.valid and sample.hand_y is not None]
+    if len(hands) < 12:
+        return None
 
-    pre_samples = [s for s in samples if s.time_ms < window_start and s.valid]
-    address = min(pre_samples, key=lambda s: s.motion_score - s.pose_quality * 0.2) if pre_samples else swing_samples[0]
-    top = min([s for s in swing_samples if s.hand_y is not None], key=lambda s: s.hand_y, default=swing_samples[0])
-    post_top = [s for s in swing_samples if s.time_ms >= top.time_ms and s.hand_y is not None]
-    if post_top and top.hand_y is not None:
-        lowest_y = max(s.hand_y for s in post_top if s.hand_y is not None)
-        target_y = top.hand_y + max(1e-6, lowest_y - top.hand_y) * 0.72
-        impact = min(post_top, key=lambda s: abs((s.hand_y or target_y) - target_y))
+    best = None
+    for index, candidate in enumerate(hands):
+        pre = [
+            sample for sample in hands[:index]
+            if 500.0 <= candidate.time_ms - sample.time_ms <= 5000.0
+        ]
+        post = [
+            sample for sample in hands[index + 1:]
+            if 280.0 <= sample.time_ms - candidate.time_ms <= 3000.0
+        ]
+        if not pre or not post:
+            continue
+        address_peak = max(pre, key=lambda sample: sample.hand_y or 0.0)
+        impact_peak = max(post, key=lambda sample: sample.hand_y or 0.0)
+        rise = (address_peak.hand_y or 0.0) - (candidate.hand_y or 0.0)
+        fall = (impact_peak.hand_y or 0.0) - (candidate.hand_y or 0.0)
+        if rise < 0.08 or fall < 0.08:
+            continue
+        cycle_score = min(rise, fall) + 0.45 * (rise + fall)
+        if best is None or cycle_score > best[0]:
+            best = (cycle_score, index, address_peak, impact_peak, rise, fall)
+
+    if best is None:
+        return None
+
+    cycle_score, top_index, address_peak, _, rise, fall = best
+    top_sample = hands[top_index]
+    top_threshold = (top_sample.hand_y or 0.0) + max(0.018, min(rise, fall) * 0.10)
+    left = top_index
+    right = top_index
+    while left > 0:
+        previous = hands[left - 1]
+        current = hands[left]
+        if current.time_ms - previous.time_ms > 160.0 or (previous.hand_y or 1.0) > top_threshold:
+            break
+        left -= 1
+    while right + 1 < len(hands):
+        current = hands[right]
+        following = hands[right + 1]
+        if following.time_ms - current.time_ms > 160.0 or (following.hand_y or 1.0) > top_threshold:
+            break
+        right += 1
+
+    top_region = hands[left:right + 1]
+    top_ms = float(np.median([sample.time_ms for sample in top_region]))
+    transition_ms = top_region[-1].time_ms
+
+    impact_candidates = [
+        sample for sample in hands
+        if transition_ms + 80.0 <= sample.time_ms <= min(duration_ms, transition_ms + 2400.0)
+    ]
+    if not impact_candidates:
+        return None
+    impact = max(impact_candidates, key=lambda sample: sample.hand_y or 0.0)
+    top_y = min(sample.hand_y or 1.0 for sample in top_region)
+    impact_y = impact.hand_y or top_y
+    if impact_y - top_y < 0.08:
+        return None
+
+    address_candidates = [
+        sample for sample in hands
+        if max(0.0, top_ms - 5000.0) <= sample.time_ms <= top_region[0].time_ms - 400.0
+    ]
+    if address_candidates:
+        high_hand_threshold = top_y + rise * 0.88
+        stable_address = [sample for sample in address_candidates if (sample.hand_y or 0.0) >= high_hand_threshold]
+        address = min(
+            stable_address or address_candidates,
+            key=lambda sample: sample.motion_score - sample.pose_quality * 0.08,
+        )
     else:
-        impact = swing_samples[-1]
-    post_impact = [s for s in samples if s.time_ms > impact.time_ms and s.valid]
-    finish = min(post_impact, key=lambda s: s.motion_score - s.pose_quality * 0.3) if post_impact else samples[-1]
+        address = address_peak
+
+    finish_threshold = impact_y - (impact_y - top_y) * 0.52
+    finish = None
+    finish_candidates = [
+        sample for sample in hands
+        if impact.time_ms + 520.0 <= sample.time_ms <= min(duration_ms, impact.time_ms + 3200.0)
+    ]
+    for candidate in finish_candidates:
+        future = [
+            sample for sample in finish_candidates
+            if candidate.time_ms <= sample.time_ms <= candidate.time_ms + 520.0
+        ]
+        if len(future) < 3:
+            continue
+        hand_values = [sample.hand_y or 0.0 for sample in future]
+        if (candidate.hand_y or 1.0) <= finish_threshold and max(hand_values) - min(hand_values) <= 0.045:
+            finish = candidate
+            break
+    if finish is None:
+        fallback_time = min(duration_ms, impact.time_ms + 1400.0)
+        finish = min(hands, key=lambda sample: abs(sample.time_ms - fallback_time))
+
+    finish_ms = max(impact.time_ms + 400.0, finish.time_ms)
+    confidence = max(0.0, min(1.0, cycle_score / 0.55))
+    return SwingAnchors(
+        address_ms=max(0.0, min(address.time_ms, top_ms - 400.0)),
+        top_ms=top_ms,
+        transition_ms=max(top_ms + 40.0, transition_ms),
+        impact_ms=max(transition_ms + 120.0, impact.time_ms),
+        finish_ms=min(duration_ms, finish_ms),
+        confidence=confidence,
+    )
+
+
+def detect_window(samples: List[TimelineSample], duration_ms: Optional[float] = None) -> Tuple[float, float]:
+    if not samples:
+        return 0.0, 0.0
+    duration = duration_ms if duration_ms is not None else samples[-1].time_ms
+    anchors = detect_swing_anchors(samples, duration)
+    if anchors is not None:
+        return anchors.address_ms, anchors.finish_ms
+    return detect_motion_window(samples)
+
+
+def build_tempo_analysis(anchors: Optional[SwingAnchors]) -> Optional[Dict]:
+    """Build golf-specific timing metrics from the detected swing anchors.
+
+    The conventional tempo ratio compares address-to-top (backswing) with
+    top-to-impact (downswing). Transition dwell is also exposed separately so
+    the client can distinguish a rushed change of direction from a slow
+    backswing.
+    """
+    if anchors is None:
+        return None
+
+    backswing_ms = max(0.0, anchors.top_ms - anchors.address_ms)
+    downswing_ms = max(0.0, anchors.impact_ms - anchors.top_ms)
+    transition_ms = max(0.0, anchors.transition_ms - anchors.top_ms)
+    follow_through_ms = max(0.0, anchors.finish_ms - anchors.impact_ms)
+    total_ms = max(0.0, anchors.finish_ms - anchors.address_ms)
+    if backswing_ms < 200.0 or downswing_ms < 120.0:
+        return None
+
+    ratio = backswing_ms / downswing_ms
+    ratio_score = max(0.0, 100.0 - abs(ratio - 3.0) * 32.0)
+    transition_share = transition_ms / downswing_ms
+    transition_score = max(0.0, 100.0 - max(0.0, transition_share - 0.58) * 120.0)
+    score = max(0.0, min(100.0, ratio_score * 0.82 + transition_score * 0.18))
+
+    if score >= 85.0:
+        rating = "节奏稳定"
+    elif score >= 70.0:
+        rating = "接近目标"
+    else:
+        rating = "建议调整"
+
+    advice = []
+    if ratio < 2.5:
+        advice.append("上杆相对偏快，练习用更平稳的节拍到达顶点。")
+    elif ratio > 3.5:
+        advice.append("上杆相对偏慢，减少顶点前的等待并保持连续转动。")
+    else:
+        advice.append("上杆与下杆比例接近 3:1，继续保持当前节拍。")
+
+    if transition_ms < 80.0:
+        advice.append("转换较急，顶点处先由下肢启动，再让手臂自然落下。")
+    elif transition_share > 0.58:
+        advice.append("顶点停顿占比较高，尝试让上杆和下杆衔接得更连续。")
+    else:
+        advice.append("顶点转换衔接自然，可用相同节拍重复练习。")
+
+    return {
+        "backswingMs": float(backswing_ms),
+        "downswingMs": float(downswing_ms),
+        "transitionMs": float(transition_ms),
+        "followThroughMs": float(follow_through_ms),
+        "totalSwingMs": float(total_ms),
+        "ratio": float(ratio),
+        "score": float(round(score, 1)),
+        "rating": rating,
+        "advice": advice,
+    }
+
+
+def build_phase_times(samples: List[TimelineSample], duration_ms: float) -> List[float]:
+    anchors = detect_swing_anchors(samples, duration_ms)
+    if anchors is None:
+        window_start, window_end = detect_motion_window(samples)
+        return [
+            window_start + (window_end - window_start) * i / max(len(PHASES) - 1, 1)
+            for i in range(len(PHASES))
+        ]
 
     def lerp(a: float, b: float, ratio: float) -> float:
         return max(0.0, min(duration_ms, a + (b - a) * ratio))
 
     return [
-        address.time_ms,
-        lerp(address.time_ms, top.time_ms, 0.25),
-        lerp(address.time_ms, top.time_ms, 0.55),
-        lerp(address.time_ms, top.time_ms, 0.82),
-        top.time_ms,
-        lerp(top.time_ms, impact.time_ms, 0.16),
-        lerp(top.time_ms, impact.time_ms, 0.42),
-        impact.time_ms,
-        lerp(impact.time_ms, finish.time_ms, 0.28),
-        finish.time_ms,
+        anchors.address_ms,
+        lerp(anchors.address_ms, anchors.top_ms, 0.24),
+        lerp(anchors.address_ms, anchors.top_ms, 0.52),
+        lerp(anchors.address_ms, anchors.top_ms, 0.80),
+        anchors.top_ms,
+        anchors.transition_ms,
+        lerp(anchors.transition_ms, anchors.impact_ms, 0.52),
+        anchors.impact_ms,
+        lerp(anchors.impact_ms, anchors.finish_ms, 0.42),
+        anchors.finish_ms,
     ]
 
 
@@ -657,6 +1434,28 @@ def build_position_times(samples: List[TimelineSample], duration_ms: float, coun
         return []
     if count == len(PHASES):
         return build_phase_times(samples, duration_ms)
+    swing = detect_swing_anchors(samples, duration_ms)
+    if swing is None:
+        window_start, window_end = detect_motion_window(samples)
+        return [window_start + (window_end - window_start) * i / max(count - 1, 1) for i in range(count)]
+    if count == 12:
+        def lerp(a: float, b: float, ratio: float) -> float:
+            return a + (b - a) * ratio
+        return [
+            swing.address_ms,
+            lerp(swing.address_ms, swing.top_ms, 0.18),
+            lerp(swing.address_ms, swing.top_ms, 0.38),
+            lerp(swing.address_ms, swing.top_ms, 0.60),
+            lerp(swing.address_ms, swing.top_ms, 0.82),
+            swing.top_ms,
+            swing.transition_ms,
+            lerp(swing.transition_ms, swing.impact_ms, 0.36),
+            lerp(swing.transition_ms, swing.impact_ms, 0.72),
+            swing.impact_ms,
+            lerp(swing.impact_ms, swing.finish_ms, 0.42),
+            swing.finish_ms,
+        ]
+
     anchors = build_phase_times(samples, duration_ms)
     if not anchors:
         return [duration_ms * i / max(count - 1, 1) for i in range(count)]
@@ -679,11 +1478,44 @@ def build_position_times(samples: List[TimelineSample], duration_ms: float, coun
     return result
 
 
+def stabilize_position_times(times: List[float], duration_ms: float) -> List[float]:
+    """Keep phase targets ordered and separated before local frame search."""
+    if not times:
+        return []
+    duration = max(0.0, float(duration_ms))
+    result = [max(0.0, min(duration, float(value))) for value in times]
+    if len(result) == 1:
+        return result
+
+    source_span = max(0.0, max(result) - min(result))
+    adaptive_gap = min(80.0, max(20.0, source_span / max(len(result) - 1, 1) * 0.18))
+    for index in range(1, len(result)):
+        result[index] = max(result[index], result[index - 1] + adaptive_gap)
+
+    if result[-1] > duration:
+        result[-1] = duration
+        for index in range(len(result) - 2, -1, -1):
+            result[index] = min(result[index], result[index + 1] - adaptive_gap)
+    if result[0] < 0.0:
+        result[0] = 0.0
+        for index in range(1, len(result)):
+            result[index] = max(result[index], result[index - 1] + adaptive_gap)
+    return [float(max(0.0, min(duration, value))) for value in result]
+
+
+def position_time_bounds(times: List[float], index: int, duration_ms: float) -> Tuple[float, float]:
+    if not times:
+        return 0.0, max(0.0, duration_ms)
+    lower = 0.0 if index == 0 else (times[index - 1] + times[index]) / 2.0
+    upper = duration_ms if index == len(times) - 1 else (times[index] + times[index + 1]) / 2.0
+    return float(max(0.0, lower)), float(min(duration_ms, upper))
+
+
 def refine_position_time(samples: List[TimelineSample], phase: str, estimate_ms: float, duration_ms: float) -> float:
     if not samples:
         return estimate_ms
 
-    window = 260.0
+    window = 100.0
     candidates = [
         sample for sample in samples
         if sample.valid and abs(sample.time_ms - estimate_ms) <= window
@@ -691,41 +1523,30 @@ def refine_position_time(samples: List[TimelineSample], phase: str, estimate_ms:
     if not candidates:
         return estimate_ms
 
-    if phase == "P06":  # 上杆顶点：手腕最高，图像 y 最小
-        with_hands = [sample for sample in candidates if sample.hand_y is not None]
-        if with_hands:
-            return min(with_hands, key=lambda sample: sample.hand_y or 1.0).time_ms
-
-    if phase == "P10":  # 击球瞬间：下杆后双手最低/最接近球位
-        with_hands = [sample for sample in candidates if sample.hand_y is not None]
-        if with_hands:
-            return max(with_hands, key=lambda sample: sample.hand_y or 0.0).time_ms
-
-    if phase == "P09":  # 击球前：略早于击球最低点
-        later = [
-            sample for sample in samples
-            if sample.valid and sample.hand_y is not None and estimate_ms <= sample.time_ms <= min(duration_ms, estimate_ms + window)
-        ]
-        if later:
-            impact_like = max(later, key=lambda sample: sample.hand_y or 0.0)
-            return max(0.0, impact_like.time_ms - 80.0)
-
-    if phase in {"P11", "P12"}:  # 释放/收势：击球后动作逐渐稳定
-        later = [
-            sample for sample in samples
-            if sample.valid and sample.time_ms >= estimate_ms and sample.time_ms <= min(duration_ms, estimate_ms + 420.0)
-        ]
-        if later:
-            return min(later, key=lambda sample: sample.motion_score - sample.pose_quality * 0.2).time_ms
-
-    return estimate_ms
+    return min(
+        candidates,
+        key=lambda sample: abs(sample.time_ms - estimate_ms) - sample.pose_quality * 12.0,
+    ).time_ms
 
 
-def pick_frame(capture: cv2.VideoCapture, detector: PoseDetector, target_ms: float, duration_ms: float) -> Optional[PickedFrame]:
+def pick_frame(
+    capture: cv2.VideoCapture,
+    detector: PoseDetector,
+    target_ms: float,
+    duration_ms: float,
+    min_time_ms: float = 0.0,
+    max_time_ms: Optional[float] = None,
+) -> Optional[PickedFrame]:
     best: Optional[PickedFrame] = None
     best_score = -1.0
-    for delta in np.arange(-90.0, 91.0, 15.0):
-        t = float(max(0.0, min(duration_ms, target_ms + delta)))
+    lower = max(0.0, min(duration_ms, min_time_ms))
+    upper = max(lower, min(duration_ms, duration_ms if max_time_ms is None else max_time_ms))
+    candidate_times = {
+        float(max(lower, min(upper, target_ms + delta)))
+        for delta in np.arange(-90.0, 91.0, 15.0)
+    }
+    candidate_times.add(float(max(lower, min(upper, target_ms))))
+    for t in sorted(candidate_times):
         capture.set(cv2.CAP_PROP_POS_MSEC, t)
         ok, frame = capture.read()
         if not ok:
@@ -733,7 +1554,7 @@ def pick_frame(capture: cv2.VideoCapture, detector: PoseDetector, target_ms: flo
         keypoints = detector.detect(frame)
         quality = pose_quality(keypoints)
         final_score = quality - 0.15 * abs(t - target_ms) / 120.0
-        if keypoints and final_score > best_score:
+        if has_usable_pose(keypoints) and final_score > best_score:
             bio = analyze_biomechanics(keypoints, frame.shape[1], frame.shape[0])
             score = compute_score(bio)
             best = PickedFrame(t, frame, keypoints, bio, score)
@@ -775,9 +1596,69 @@ def pro_slug(pro: str) -> str:
     return pro.lower().replace(" ", "_")
 
 
+def pro_reference_dir(pro: str) -> str:
+    return os.path.join(ROOT_DIR, "backend", "assets", "pro_refs", pro_slug(pro))
+
+
+def reference_metadata_path(pro: str) -> str:
+    return os.path.join(pro_reference_dir(pro), REFERENCE_METADATA_FILE)
+
+
+def pro_source_media_dir(pro: str) -> str:
+    return os.path.join(pro_reference_dir(pro), PRO_SOURCE_MEDIA_DIR)
+
+
+def safe_filename(name: str, default_name: str) -> str:
+    base = os.path.basename(name or default_name).strip()
+    if not base:
+        base = default_name
+    stem, ext = os.path.splitext(base)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-") or "upload"
+    ext = re.sub(r"[^A-Za-z0-9.]+", "", ext)[:12] or os.path.splitext(default_name)[1]
+    return f"{time.time_ns()}_{stem}{ext.lower()}"
+
+
+async def save_upload_file(upload: UploadFile, target_dir: str, default_name: str) -> str:
+    os.makedirs(target_dir, exist_ok=True)
+    target_path = os.path.join(target_dir, safe_filename(upload.filename or default_name, default_name))
+    with open(target_path, "wb") as output:
+        while True:
+            chunk = await upload.read(UPLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            output.write(chunk)
+    return target_path
+
+
+def load_reference_metadata(pro: str) -> Dict:
+    path = reference_metadata_path(pro)
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            metadata = json.load(file)
+        return metadata if isinstance(metadata, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def get_pro_sequence_ref(pro: str) -> Dict:
+    ref = dict(PRO_SEQUENCE_REFS.get(pro, {}))
+    metadata = load_reference_metadata(pro)
+    if metadata:
+        ref.update(metadata)
+    # Imported sequences are physical slots. Always project those slots across
+    # the complete P01-P12 swing instead of trusting stale P01-P08 metadata.
+    frame_count = int(ref.get("frames", len(DEFAULT_POSITIONS)))
+    if ref.get("sourceMode"):
+        ref["positionNames"] = evenly_spaced_positions(frame_count)
+    return ref
+
+
 def phase_index_for_sequence(phase: str, frames: int) -> int:
     if phase.startswith("P") and phase[1:].isdigit():
-        return max(0, min(frames - 1, int(phase[1:]) - 1))
+        position_index = max(0, min(len(DEFAULT_POSITIONS) - 1, int(phase[1:]) - 1))
+        return int(round(position_index * (frames - 1) / max(len(DEFAULT_POSITIONS) - 1, 1)))
     phase_order = [item[0] for item in PHASES]
     index = phase_order.index(phase) if phase in phase_order else 0
     if frames <= 1:
@@ -858,6 +1739,36 @@ def read_image_file(path: str) -> Optional[np.ndarray]:
     return image
 
 
+def write_jpeg_file(path: str, image: np.ndarray, quality: int = 92) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ok, buffer = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+    if not ok:
+        raise RuntimeError(f"Could not write image: {path}")
+    buffer.tofile(path)
+
+
+def build_sequence_collage(frames: List[np.ndarray], thumb_width: int = 240, thumb_height: int = 180) -> np.ndarray:
+    thumbs = []
+    for frame in frames:
+        if frame.size == 0:
+            continue
+        h, w = frame.shape[:2]
+        scale = min(thumb_width / max(w, 1), thumb_height / max(h, 1))
+        resized = cv2.resize(
+            frame,
+            (max(1, int(w * scale)), max(1, int(h * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+        canvas = np.full((thumb_height, thumb_width, 3), 255, dtype=np.uint8)
+        y0 = (thumb_height - resized.shape[0]) // 2
+        x0 = (thumb_width - resized.shape[1]) // 2
+        canvas[y0:y0 + resized.shape[0], x0:x0 + resized.shape[1]] = resized
+        thumbs.append(canvas)
+    if not thumbs:
+        return np.full((thumb_height, thumb_width, 3), 255, dtype=np.uint8)
+    return np.hstack(thumbs)
+
+
 def load_part_sequence(base_dir: str, ref: Dict) -> Optional[np.ndarray]:
     part_files = ref.get("partFiles") or []
     if not part_files:
@@ -881,19 +1792,26 @@ def load_part_sequence(base_dir: str, ref: Dict) -> Optional[np.ndarray]:
     return parts
 
 
-def load_real_pro_reference_image(pro: str, phase: str) -> Optional[str]:
-    base_dir = os.path.join(ROOT_DIR, "backend", "assets", "pro_refs", pro_slug(pro))
+def load_real_pro_reference_frame(pro: str, phase: str) -> Optional[np.ndarray]:
+    base_dir = pro_reference_dir(pro)
+    ref = get_pro_sequence_ref(pro)
+    frame_count = max(1, int(ref.get("frames", len(DEFAULT_POSITIONS))))
+    positions = ref.get("positionNames") or evenly_spaced_positions(frame_count)
+    slot_index = next(
+        (index for index, position in enumerate(positions) if position.get("phase") == phase),
+        phase_index_for_sequence(phase, frame_count),
+    )
+    slot_name = f"P{slot_index + 1:02d}"
     for ext in ("jpg", "jpeg", "png"):
-        phase_image = read_image_file(os.path.join(base_dir, f"{phase}.{ext}"))
+        phase_image = read_image_file(os.path.join(base_dir, f"{slot_name}.{ext}"))
         if phase_image is not None:
-            return encode_jpeg(limit_image_size(phase_image, max_width=700, max_height=700), quality=90)
+            return limit_image_size(phase_image, max_width=700, max_height=700)
 
     sequence = None
-    ref = PRO_SEQUENCE_REFS.get(pro, {})
     part_sequence = load_part_sequence(base_dir, ref)
     if part_sequence:
         frame_index = phase_index_for_sequence(phase, len(part_sequence))
-        return encode_jpeg(limit_image_size(part_sequence[frame_index], max_width=700, max_height=700), quality=90)
+        return limit_image_size(part_sequence[frame_index], max_width=700, max_height=700)
 
     for ext in ("jpg", "jpeg", "png"):
         sequence = read_image_file(os.path.join(base_dir, f"sequence.{ext}"))
@@ -901,7 +1819,7 @@ def load_real_pro_reference_image(pro: str, phase: str) -> Optional[str]:
             break
     if sequence is None:
         return None
-    crop = crop_sequence_frame(
+    return crop_sequence_frame(
         sequence=sequence,
         phase=phase,
         frames=int(ref.get("frames", 10)),
@@ -910,7 +1828,11 @@ def load_real_pro_reference_image(pro: str, phase: str) -> Optional[str]:
         order=ref.get("order"),
         phase_slots=ref.get("phaseSlots"),
     )
-    return encode_jpeg(crop, quality=90)
+
+
+def load_real_pro_reference_image(pro: str, phase: str) -> Optional[str]:
+    frame = load_real_pro_reference_frame(pro, phase)
+    return encode_jpeg(frame, quality=90) if frame is not None else None
 
 
 def generate_pro_reference_image(pro: str, phase: str, display_name: str) -> str:
@@ -978,14 +1900,14 @@ def generate_pro_reference_image(pro: str, phase: str, display_name: str) -> str
 
 
 def build_pro_reference(pro: str, phase: str, display_name: str) -> Dict[str, str]:
-    ref = PRO_SEQUENCE_REFS.get(pro, {})
+    ref = get_pro_sequence_ref(pro)
     real_image = load_real_pro_reference_image(pro, phase)
     return {
         "player": pro,
         "image": real_image or generate_pro_reference_image(pro, phase, display_name),
         "note": PRO_PHASE_NOTES.get(pro, {}).get(phase, ""),
         "sourceUrl": ref.get("sourceUrl") or PRO_SOURCES.get(pro, ""),
-        "mode": "real" if real_image else "fallback",
+        "mode": ref.get("sourceMode") if real_image and ref.get("sourceMode") else ("real" if real_image else "fallback"),
     }
 
 
@@ -1006,6 +1928,286 @@ def build_summary_image(items: List[Dict]) -> str:
     return encode_jpeg(np.vstack(rows), quality=90)
 
 
+SCORE_COMPONENT_KEYS = (
+    "poseSimilarity",
+    "jointAngles",
+    "biomechanics",
+    "detectionQuality",
+)
+
+
+def build_score_summary(items: List[Dict], swing_anchors: Optional[SwingAnchors]) -> Dict:
+    """Explain score quality separately from the player's swing score."""
+    scored_items = [item for item in items if isinstance(item.get("score"), dict)]
+    if not scored_items:
+        return {
+            "confidence": 0.0,
+            "confidenceLevel": "较低",
+            "phaseSpread": 0.0,
+            "consistencyScore": 0.0,
+            "referenceCoverage": 0.0,
+            "analyzedPhaseCount": 0,
+            "strongestPhase": None,
+            "weakestPhase": None,
+            "components": {},
+            "message": "没有足够的阶段数据评估评分可信度。",
+        }
+
+    phase_scores = [float(item["score"].get("total", 0.0)) for item in scored_items]
+    strongest = max(scored_items, key=lambda item: float(item["score"].get("total", 0.0)))
+    weakest = min(scored_items, key=lambda item: float(item["score"].get("total", 0.0)))
+
+    def phase_summary(item: Dict) -> Dict:
+        return {
+            "phase": str(item.get("phase", "")),
+            "displayName": str(item.get("displayName", item.get("phase", ""))),
+            "chineseName": str(item.get("chineseName", item.get("displayName", "阶段"))),
+            "positionIndex": int(item.get("positionIndex", 0)),
+            "score": float(item["score"].get("total", 0.0)),
+        }
+
+    reference_items = [
+        item for item in scored_items
+        if all(key in item["score"].get("details", {}) for key in SCORE_COMPONENT_KEYS)
+    ]
+    reference_coverage = len(reference_items) / len(scored_items)
+    component_averages = {}
+    for key in SCORE_COMPONENT_KEYS:
+        values = [
+            float(item["score"]["details"][key])
+            for item in reference_items
+            if key in item["score"].get("details", {})
+        ]
+        if values:
+            component_averages[key] = float(np.mean(values))
+
+    sequence_values = [
+        float(item["score"]["details"]["sequenceConsistency"])
+        for item in scored_items
+        if "sequenceConsistency" in item["score"].get("details", {})
+    ]
+    if sequence_values:
+        component_averages["sequenceConsistency"] = float(np.mean(sequence_values))
+
+    detection_quality = component_averages.get("detectionQuality", 0.0)
+    stage_reliabilities = [
+        float(item["score"]["details"].get("stageReliability", detection_quality))
+        for item in reference_items
+    ]
+    measurement_quality = (
+        float(np.mean(stage_reliabilities))
+        if stage_reliabilities
+        else detection_quality
+    )
+    anchor_quality = max(0.0, min(100.0, (swing_anchors.confidence if swing_anchors else 0.0) * 100.0))
+    phase_coverage = min(100.0, len(scored_items) / len(DEFAULT_POSITIONS) * 100.0)
+    confidence = (
+        anchor_quality * 0.35
+        + measurement_quality * 0.35
+        + reference_coverage * 100.0 * 0.20
+        + phase_coverage * 0.10
+    )
+    confidence = max(0.0, min(100.0, confidence))
+    confidence_level = (
+        "高" if confidence >= 85.0
+        else "良好" if confidence >= 70.0
+        else "一般" if confidence >= 50.0
+        else "较低"
+    )
+    phase_spread = max(phase_scores) - min(phase_scores)
+    consistency_score = max(0.0, 100.0 - float(np.std(phase_scores)) * 2.5)
+
+    return {
+        "confidence": float(confidence),
+        "confidenceLevel": confidence_level,
+        "phaseSpread": float(phase_spread),
+        "consistencyScore": float(consistency_score),
+        "referenceCoverage": float(reference_coverage),
+        "analyzedPhaseCount": len(scored_items),
+        "strongestPhase": phase_summary(strongest),
+        "weakestPhase": phase_summary(weakest),
+        "components": component_averages,
+        "message": (
+            f"本次分析覆盖 {len(scored_items)} 个阶段，职业参考匹配率 "
+            f"{reference_coverage * 100.0:.0f}%。可信度反映识别质量，不代表技术水平。"
+        ),
+    }
+
+
+def empty_biomechanics() -> Dict[str, float]:
+    return {
+        "xFactor": 0.0,
+        "shoulderAngle": 0.0,
+        "hipAngle": 0.0,
+        "spineTilt": 0.0,
+        "armSymmetry": 0.0,
+        "headOffset": 0.0,
+        "weightBalance": 0.0,
+        "xfStretch": 0.0,
+    }
+
+
+def save_reference_metadata(pro: str, source_mode: str, source_name: str) -> None:
+    metadata = {
+        "frames": REFERENCE_IMPORT_FRAME_COUNT,
+        "rows": 1,
+        "cols": REFERENCE_IMPORT_FRAME_COUNT,
+        "order": list(range(REFERENCE_IMPORT_FRAME_COUNT)),
+        "positionNames": REFERENCE_IMPORT_POSITIONS,
+        "sourceMode": source_mode,
+        "sourceUrl": f"local:{source_mode}:{source_name}",
+    }
+    os.makedirs(pro_reference_dir(pro), exist_ok=True)
+    with open(reference_metadata_path(pro), "w", encoding="utf-8") as file:
+        json.dump(metadata, file, ensure_ascii=False, indent=2)
+
+
+def build_reference_result(pro: str, frames: List[np.ndarray], source_mode: str) -> Dict:
+    detector = PoseDetector(MODEL_PATH)
+    items = []
+    for position, frame in zip(REFERENCE_IMPORT_POSITIONS, frames):
+        phase_name = position["phase"]
+        display_name = position["displayName"]
+        chinese_name = position["chineseName"]
+        keypoints = detector.detect(frame)
+        if keypoints:
+            biomechanics = analyze_biomechanics(keypoints, frame.shape[1], frame.shape[0])
+            score = score_pose_against_reference(
+                keypoints,
+                frame.shape[1] / max(frame.shape[0], 1),
+                biomechanics,
+                keypoints,
+                frame.shape[1] / max(frame.shape[0], 1),
+                biomechanics,
+            )
+            rendered = draw_keypoints(frame, keypoints)
+            comparison = compare_with_pro(
+                biomechanics,
+                pro,
+                reference_biomechanics=biomechanics,
+                similarity_score=score["total"],
+            )
+        else:
+            biomechanics = empty_biomechanics()
+            score = compute_score(biomechanics)
+            rendered = limit_image_size(frame)
+            comparison = None
+        item = {
+            "phase": phase_name,
+            "positionIndex": len(items) + 1,
+            "displayName": display_name,
+            "chineseName": chinese_name,
+            "timestampMs": 0.0,
+            "image": encode_jpeg(rendered),
+            "biomechanics": biomechanics,
+            "score": score,
+            "comparison": comparison,
+            "proReference": {
+                "player": pro,
+                "image": encode_jpeg(limit_image_size(frame, max_width=700, max_height=700), quality=90),
+                "note": PRO_PHASE_NOTES.get(pro, {}).get(phase_name, ""),
+                "sourceUrl": f"local:{source_mode}",
+                "mode": source_mode,
+            },
+            "_image": rendered,
+        }
+        items.append(item)
+
+    if not items:
+        raise HTTPException(status_code=422, detail="Could not build reference frames")
+
+    public_items = []
+    for item in items:
+        public_item = dict(item)
+        public_item.pop("_image", None)
+        public_items.append(public_item)
+
+    total_score = float(sum(item["score"]["total"] for item in items) / len(items))
+    return {
+        "totalScore": total_score,
+        "grade": grade_for_score(total_score),
+        "pro": pro,
+        "sourceMode": source_mode,
+        "summaryImage": build_summary_image(items),
+        "poses": public_items,
+    }
+
+
+def import_reference_images(pro: str, image_path: str, source_name: str) -> Dict:
+    sequence = read_image_file(image_path)
+    if sequence is None:
+        raise HTTPException(status_code=400, detail="Could not read uploaded reference image")
+
+    target_dir = pro_reference_dir(pro)
+    os.makedirs(target_dir, exist_ok=True)
+    write_jpeg_file(os.path.join(target_dir, "sequence.jpg"), sequence, quality=92)
+
+    frames = []
+    for slot_index, position in enumerate(REFERENCE_IMPORT_POSITIONS):
+        crop = crop_sequence_frame(
+            sequence=sequence,
+            phase=position["phase"],
+            frames=REFERENCE_IMPORT_FRAME_COUNT,
+            rows=1,
+            cols=REFERENCE_IMPORT_FRAME_COUNT,
+            order=list(range(REFERENCE_IMPORT_FRAME_COUNT)),
+        )
+        frames.append(crop)
+        write_jpeg_file(os.path.join(target_dir, f"P{slot_index + 1:02d}.jpg"), crop, quality=92)
+
+    save_reference_metadata(pro, "image", source_name)
+    return build_reference_result(pro, frames, "image")
+
+
+def import_reference_video(video_path: str, pro: str, source_name: str) -> Dict:
+    detector = PoseDetector(MODEL_PATH)
+    capture = cv2.VideoCapture(video_path)
+    if not capture.isOpened():
+        raise HTTPException(status_code=400, detail="Could not open uploaded reference video")
+    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+    frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
+    duration_ms = (frame_count / fps) * 1000.0
+    if duration_ms <= 0:
+        capture.release()
+        raise HTTPException(status_code=400, detail="Uploaded reference video has no readable duration")
+
+    timeline = smooth_timeline(scan_timeline(capture, detector, duration_ms, step_ms=40.0))
+    if not timeline:
+        capture.release()
+        raise HTTPException(status_code=422, detail="No readable pose frames found in reference video")
+
+    target_dir = pro_reference_dir(pro)
+    os.makedirs(target_dir, exist_ok=True)
+    phase_times = build_position_times(timeline, duration_ms, REFERENCE_IMPORT_FRAME_COUNT)
+    frames = []
+    usable_frames = 0
+    for slot_index, (position, target_ms) in enumerate(zip(REFERENCE_IMPORT_POSITIONS, phase_times)):
+        phase_name = position["phase"]
+        target_ms = refine_position_time(timeline, phase_name, target_ms, duration_ms)
+        picked = pick_frame(capture, detector, target_ms, duration_ms)
+        if picked is not None:
+            frame = picked.image
+            usable_frames += 1
+        else:
+            capture.set(cv2.CAP_PROP_POS_MSEC, target_ms)
+            ok, frame = capture.read()
+            if ok:
+                usable_frames += 1
+            else:
+                frame = np.full((480, 640, 3), 255, dtype=np.uint8)
+        frame = limit_image_size(frame, max_width=900, max_height=900)
+        frames.append(frame)
+        write_jpeg_file(os.path.join(target_dir, f"P{slot_index + 1:02d}.jpg"), frame, quality=92)
+    capture.release()
+
+    if usable_frames == 0:
+        raise HTTPException(status_code=422, detail="Could not extract usable reference frames")
+
+    write_jpeg_file(os.path.join(target_dir, "sequence.jpg"), build_sequence_collage(frames), quality=92)
+    save_reference_metadata(pro, "video", source_name)
+    return build_reference_result(pro, frames, "video")
+
+
 def analyze_video(video_path: str, pro: str) -> Dict:
     detector = PoseDetector(MODEL_PATH)
     capture = cv2.VideoCapture(video_path)
@@ -1020,7 +2222,7 @@ def analyze_video(video_path: str, pro: str) -> Dict:
     timeline = smooth_timeline(scan_timeline(capture, detector, duration_ms, step_ms=40.0))
     if not timeline:
         raise HTTPException(status_code=422, detail="No readable pose frames found")
-    ref = PRO_SEQUENCE_REFS.get(pro, {})
+    ref = get_pro_sequence_ref(pro)
     position_count = int(ref.get("frames", len(PHASES)))
     if position_count == len(PHASES) and not ref.get("positionNames"):
         positions = [
@@ -1028,27 +2230,73 @@ def analyze_video(video_path: str, pro: str) -> Dict:
             for phase, display, chinese in PHASES
         ]
     else:
-        positions = (ref.get("positionNames") or DEFAULT_POSITIONS)[:position_count]
+        positions = (ref.get("positionNames") or evenly_spaced_positions(position_count))[:position_count]
     phase_times = build_position_times(timeline, duration_ms, position_count)
+    swing_anchors = detect_swing_anchors(timeline, duration_ms)
+    tempo_analysis = build_tempo_analysis(swing_anchors)
+
+    refined_times = [
+        refine_position_time(timeline, position["phase"], target_ms, duration_ms)
+        for position, target_ms in zip(positions, phase_times)
+    ]
+    phase_times = stabilize_position_times(refined_times, duration_ms)
 
     items = []
-    for position, target_ms in zip(positions, phase_times):
+    for slot_index, (position, target_ms) in enumerate(zip(positions, phase_times)):
         phase_name = position["phase"]
         display_name = position["displayName"]
         chinese_name = position["chineseName"]
-        target_ms = refine_position_time(timeline, phase_name, target_ms, duration_ms)
-        picked = pick_frame(capture, detector, target_ms, duration_ms)
+        lower_bound, upper_bound = position_time_bounds(phase_times, slot_index, duration_ms)
+        picked = pick_frame(
+            capture,
+            detector,
+            target_ms,
+            duration_ms,
+            min_time_ms=lower_bound,
+            max_time_ms=upper_bound,
+        )
         if picked is None:
             continue
         rendered = draw_keypoints(picked.image, picked.keypoints)
-        comparison = compare_with_pro(picked.biomechanics, pro)
+        reference_frame = load_real_pro_reference_frame(pro, phase_name)
+        reference_keypoints = detector.detect(reference_frame) if reference_frame is not None else []
+        has_phase_reference = reference_frame is not None and has_usable_pose(reference_keypoints)
+        if has_phase_reference:
+            reference_biomechanics = analyze_biomechanics(
+                reference_keypoints,
+                reference_frame.shape[1],
+                reference_frame.shape[0],
+            )
+            picked.score = score_pose_against_reference(
+                picked.keypoints,
+                picked.image.shape[1] / max(picked.image.shape[0], 1),
+                picked.biomechanics,
+                reference_keypoints,
+                reference_frame.shape[1] / max(reference_frame.shape[0], 1),
+                reference_biomechanics,
+            )
+            comparison = compare_with_pro(
+                picked.biomechanics,
+                pro,
+                reference_biomechanics=reference_biomechanics,
+                similarity_score=picked.score["total"],
+            )
+        else:
+            picked.score = compute_score(picked.biomechanics)
+            comparison = compare_with_pro(picked.biomechanics, pro)
         pro_reference = build_pro_reference(pro, phase_name, display_name)
+        phase_position_index = (
+            int(phase_name[1:])
+            if phase_name.startswith("P") and phase_name[1:].isdigit()
+            else slot_index + 1
+        )
         item = {
             "phase": phase_name,
-            "positionIndex": len(items) + 1,
+            "positionIndex": phase_position_index,
             "displayName": display_name,
             "chineseName": chinese_name,
             "timestampMs": picked.time_ms,
+            "targetTimestampMs": float(target_ms),
             "image": encode_jpeg(rendered),
             "biomechanics": picked.biomechanics,
             "score": picked.score,
@@ -1056,24 +2304,57 @@ def analyze_video(video_path: str, pro: str) -> Dict:
             "proReference": pro_reference,
             "_image": rendered,
         }
+        if has_phase_reference:
+            item.update({
+                "_keypoints": picked.keypoints,
+                "_referenceKeypoints": reference_keypoints,
+                "_aspectRatio": picked.image.shape[1] / max(picked.image.shape[0], 1),
+                "_referenceAspectRatio": reference_frame.shape[1] / max(reference_frame.shape[0], 1),
+            })
         items.append(item)
     capture.release()
 
     if not items:
         raise HTTPException(status_code=422, detail="Could not detect usable swing positions")
 
-    total_score = float(sum(item["score"]["total"] for item in items) / len(items))
+    apply_sequence_consistency(items)
+    aggregation = aggregate_swing_score(items)
+    total_score = aggregation["totalScore"]
     public_items = []
     for item in items:
-        public_item = dict(item)
-        public_item.pop("_image", None)
+        public_item = {
+            key: value
+            for key, value in item.items()
+            if not key.startswith("_")
+        }
         public_items.append(public_item)
     return {
         "totalScore": total_score,
-        "grade": max(items, key=lambda item: item["score"]["total"])["score"]["grade"],
+        "grade": grade_for_score(total_score),
         "pro": pro,
         "summaryImage": build_summary_image(items),
         "poses": public_items,
+        "tempo": tempo_analysis,
+        "scoreSummary": build_score_summary(items, swing_anchors),
+        "analysisDiagnostics": {
+            "algorithmVersion": "phase-reference-v4+sequence-consistency-v1+wrist-trajectory-v2",
+            "durationMs": float(duration_ms),
+            "swingWindowMs": [
+                float(swing_anchors.address_ms),
+                float(swing_anchors.finish_ms),
+            ] if swing_anchors else None,
+            "anchorTimesMs": {
+                "address": float(swing_anchors.address_ms),
+                "top": float(swing_anchors.top_ms),
+                "transition": float(swing_anchors.transition_ms),
+                "impact": float(swing_anchors.impact_ms),
+                "finish": float(swing_anchors.finish_ms),
+            } if swing_anchors else None,
+            "confidence": float(swing_anchors.confidence) if swing_anchors else 0.0,
+            "selectedTimesMs": [float(item["timestampMs"]) for item in public_items],
+            "targetTimesMs": [float(item["targetTimestampMs"]) for item in public_items],
+            "scoreAggregation": aggregation,
+        },
     }
 
 
@@ -1087,14 +2368,24 @@ async def analyze(
     video: UploadFile = File(...),
     pro: str = Query("Rory McIlroy", enum=list(PRO_STANDARDS.keys())),
 ) -> Dict:
-    suffix = os.path.splitext(video.filename or "")[1] or ".mp4"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp:
-        temp.write(await video.read())
-        temp_path = temp.name
-    try:
-        return analyze_video(temp_path, pro)
-    finally:
-        try:
-            os.remove(temp_path)
-        except OSError:
-            pass
+    saved_path = await save_upload_file(video, UPLOADED_VIDEO_DIR, "swing.mp4")
+    result = analyze_video(saved_path, pro)
+    result["uploadedVideoPath"] = saved_path
+    return result
+
+
+@app.post("/pro-reference")
+async def import_pro_reference(
+    file: UploadFile = File(...),
+    pro: str = Query("Rory McIlroy", enum=list(PRO_STANDARDS.keys())),
+    mode: str = Query("video", pattern="^(image|video)$"),
+) -> Dict:
+    default_suffix = ".mp4" if mode == "video" else ".jpg"
+    default_name = f"reference{default_suffix}"
+    saved_path = await save_upload_file(file, pro_source_media_dir(pro), default_name)
+    if mode == "image":
+        result = import_reference_images(pro, saved_path, os.path.basename(saved_path))
+    else:
+        result = import_reference_video(saved_path, pro, os.path.basename(saved_path))
+    result["sourceMediaPath"] = saved_path
+    return result

@@ -30,7 +30,7 @@ object PoseClassifier {
             Math.atan2((rh.y - lh.y).toDouble(), (rh.x - lh.x).toDouble())
         ).toFloat()
 
-        val xFactor = abs(shoulderAngle - hipAngle)
+        val xFactor = circularAngleDistance(shoulderAngle, hipAngle)
 
         // 手腕相对于髋部和肩膀的位置（归一化）
         val bodyHeight   = hipMidY - shoulderMidY  // 正值（hip在下）
@@ -77,4 +77,7 @@ object PoseClassifier {
             else -> SwingPhase.FINISH
         }
     }
+
+    private fun circularAngleDistance(first: Float, second: Float): Float =
+        abs((first - second + 180f).mod(360f) - 180f)
 }

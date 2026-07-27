@@ -31,6 +31,22 @@
             android:screenOrientation="portrait"/>
 
         <activity
+            android:name=".AnalysisHistoryActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity
+            android:name=".SwingComparisonActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity
+            android:name=".TrainingPlanActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity
+            android:name=".AnalysisReportPreviewActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity
             android:name=".PositionDetailActivity"
             android:screenOrientation="portrait"/>
 

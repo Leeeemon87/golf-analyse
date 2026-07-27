@@ -2,8 +2,10 @@ package com.golf.analyzer
 
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowInsetsControllerCompat
 import com.bumptech.glide.Glide
 import com.golf.analyzer.databinding.ActivityPositionDetailBinding
+import com.golf.analyzer.ui.applySystemBarPadding
 import java.io.File
 
 class PositionDetailActivity : AppCompatActivity() {
@@ -14,6 +16,8 @@ class PositionDetailActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityPositionDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.applySystemBarPadding()
+        WindowInsetsControllerCompat(window, binding.root).isAppearanceLightStatusBars = true
 
         val phaseName = intent.getStringExtra(EXTRA_PHASE) ?: run {
             finish()
@@ -37,7 +41,12 @@ class PositionDetailActivity : AppCompatActivity() {
             appendLine("脊柱倾斜: ${pose.biomechanics.spineTilt.toInt()}°")
             appendLine("手臂对称: ${"%.2f".format(pose.biomechanics.armSymmetry)}")
             appendLine("头部偏移: ${formatRatioMetric(pose.biomechanics.headOffset)}")
-            append("重心平衡: ${"%.2f".format(pose.biomechanics.weightBalance)}")
+            appendLine("重心平衡: ${"%.2f".format(pose.biomechanics.weightBalance)}")
+            formatScoreBreakdown(pose.score.details)?.let { breakdown ->
+                appendLine()
+                appendLine("评分构成")
+                append(breakdown)
+            }
         }
         binding.tvTips.text = pose.score.tips.joinToString("\n").ifBlank { "这一帧的核心指标比较稳定。" }
 
@@ -101,6 +110,19 @@ class PositionDetailActivity : AppCompatActivity() {
         } else {
             "%.2f".format(value)
         }
+    }
+
+    private fun formatScoreBreakdown(details: Map<String, Float>): String? {
+        val labels = listOf(
+            "poseSimilarity" to "阶段姿态",
+            "jointAngles" to "关节角度",
+            "biomechanics" to "身体轴线",
+            "detectionQuality" to "识别质量"
+        )
+        val available = labels.mapNotNull { (key, label) ->
+            details[key]?.let { value -> "$label: ${"%.0f".format(value)}" }
+        }
+        return available.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     companion object {
