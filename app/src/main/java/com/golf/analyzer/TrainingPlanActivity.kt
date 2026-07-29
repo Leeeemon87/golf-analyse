@@ -6,12 +6,18 @@ import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.golf.analyzer.data.PersonalizedTrainingPlan
 import com.golf.analyzer.data.PersonalizedTrainingPlanBuilder
 import com.golf.analyzer.data.TrainingPoseScore
 import com.golf.analyzer.databinding.ActivityTrainingPlanBinding
+import com.golf.analyzer.net.AnalysisBackendClient
 import com.golf.analyzer.ui.TrainingPlanAdapter
 import com.golf.analyzer.ui.applySystemBarPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class TrainingPlanActivity : AppCompatActivity() {
@@ -21,6 +27,8 @@ class TrainingPlanActivity : AppCompatActivity() {
     private var remainingMillis = TIMER_DURATION_MILLIS
     private var timerRunning = false
     private lateinit var progressKey: String
+    private lateinit var trainingScores: List<TrainingPoseScore>
+    private lateinit var currentPlan: PersonalizedTrainingPlan
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,8 +47,7 @@ class TrainingPlanActivity : AppCompatActivity() {
         val poses = app.lastCapturedPoseList.ifEmpty {
             SwingPhase.ALL.mapNotNull { app.lastCapturedPoses[it] }
         }
-        val plan = PersonalizedTrainingPlanBuilder.build(
-            poses.map { pose ->
+        trainingScores = poses.map { pose ->
                 TrainingPoseScore(
                     phaseName = pose.phaseName,
                     displayName = pose.displayName,
@@ -49,8 +56,8 @@ class TrainingPlanActivity : AppCompatActivity() {
                     coachTip = pose.score.tips.firstOrNull()
                 )
             }
-        )
-        if (plan.exercises.isEmpty()) {
+        currentPlan = PersonalizedTrainingPlanBuilder.build(trainingScores)
+        if (currentPlan.exercises.isEmpty()) {
             Toast.makeText(this, "当前结果无法生成训练计划", Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -60,19 +67,64 @@ class TrainingPlanActivity : AppCompatActivity() {
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val completed = preferences.getStringSet(progressKey, emptySet()).orEmpty().toSet()
 
-        binding.tvCurrentScore.text = "%.0f".format(plan.averageScore)
-        binding.tvPlanMeta.text = "${plan.exercises.size} 个专项 · 建议 ${plan.totalMinutes} 分钟"
-        binding.tvFocusSummary.text = "首要训练：${plan.exercises.first().phaseLabel}"
+        binding.tvCurrentScore.text = "%.0f".format(currentPlan.averageScore)
+        binding.tvPlanMeta.text = "${currentPlan.exercises.size} 个专项 · 建议 ${currentPlan.totalMinutes} 分钟"
+        binding.tvFocusSummary.text = "首要训练：${currentPlan.exercises.first().phaseLabel}"
         binding.rvExercises.layoutManager = LinearLayoutManager(this)
-        binding.rvExercises.adapter = TrainingPlanAdapter(plan.exercises, completed) { updated ->
+        binding.rvExercises.adapter = TrainingPlanAdapter(currentPlan.exercises, completed) { updated ->
             preferences.edit().putStringSet(progressKey, updated).apply()
-            updateProgress(updated.size, plan.exercises.size)
-            if (updated.size == plan.exercises.size) {
+            updateProgress(updated.size, currentPlan.exercises.size)
+            if (updated.size == currentPlan.exercises.size) {
                 Toast.makeText(this, "本轮训练计划已完成，可以重新录制验证进步", Toast.LENGTH_LONG).show()
             }
         }
-        updateProgress(completed.size, plan.exercises.size)
+        updateProgress(completed.size, currentPlan.exercises.size)
         updateTimerText()
+        binding.btnRetryAiAdvice.setOnClickListener { loadLocalAiAdvice(app) }
+        loadLocalAiAdvice(app)
+    }
+
+    private fun loadLocalAiAdvice(app: GolfApp) {
+        binding.progressAiAdvice.visibility = View.VISIBLE
+        binding.btnRetryAiAdvice.visibility = View.GONE
+        binding.tvAiStatus.text = "本地 Qwen 小模型生成中…"
+        binding.tvAiAdvice.text = "正在把阶段分数、节奏和规则训练动作整理成优先练习顺序。"
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    AnalysisBackendClient(this@TrainingPlanActivity).requestTrainingAdvice(
+                        sessionScore = app.lastTotalScore ?: currentPlan.averageScore,
+                        comparisonPlayer = app.lastComparisonPlayer,
+                        poses = trainingScores,
+                        plan = currentPlan,
+                        tempo = app.lastTempoAnalysis
+                    )
+                }
+            }
+            binding.progressAiAdvice.visibility = View.GONE
+            result.onSuccess { advice ->
+                binding.tvAiStatus.text = if (advice.generatedByModel) {
+                    "本地 Qwen 0.5B · ${"%.1f".format(advice.inferenceMs / 1000f)} 秒"
+                } else {
+                    "确定性训练建议 · 本轮模型已安全回退"
+                }
+                binding.tvAiAdvice.text = advice.displayText()
+                binding.btnRetryAiAdvice.visibility =
+                    if (advice.generatedByModel) View.GONE else View.VISIBLE
+            }.onFailure {
+                binding.tvAiStatus.text = "确定性训练建议 · 后端未连接"
+                binding.tvAiAdvice.text = buildRuleFallbackText()
+                binding.btnRetryAiAdvice.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun buildRuleFallbackText(): String = buildString {
+        append("训练页面仍可正常使用，先按最低分阶段完成以下练习：")
+        currentPlan.exercises.forEachIndexed { index, exercise ->
+            append("\n\n${index + 1}. ${exercise.title}\n${exercise.instructions}")
+        }
+        append("\n\n安全提示：练习前充分热身；如有疼痛请立即停止。")
     }
 
     private fun updateProgress(completed: Int, total: Int) {

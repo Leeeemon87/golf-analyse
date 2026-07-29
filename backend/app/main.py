@@ -10,6 +10,9 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+
+from backend.app.local_training_advisor import get_local_training_advisor
 
 try:
     from ai_edge_litert.interpreter import Interpreter
@@ -376,6 +379,36 @@ PRO_PHASE_NOTES = {
 }
 
 app = FastAPI(title="Golf Analyzer Backend")
+
+
+class TrainingAdvicePhase(BaseModel):
+    phaseName: str
+    displayName: str
+    chineseName: str
+    score: float = Field(ge=0.0, le=100.0)
+    coachTip: Optional[str] = None
+
+
+class TrainingAdviceExercise(BaseModel):
+    title: str
+    reason: str
+    instructions: str
+    durationMinutes: int = Field(ge=1, le=60)
+
+
+class TrainingAdviceTempo(BaseModel):
+    ratio: Optional[float] = None
+    score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    rating: Optional[str] = None
+    advice: List[str] = Field(default_factory=list)
+
+
+class TrainingAdviceRequest(BaseModel):
+    sessionScore: float = Field(ge=0.0, le=100.0)
+    comparisonPlayer: str = "Rory McIlroy"
+    phases: List[TrainingAdvicePhase] = Field(min_length=1, max_length=12)
+    exercises: List[TrainingAdviceExercise] = Field(min_length=1, max_length=3)
+    tempo: Optional[TrainingAdviceTempo] = None
 
 
 @dataclass
@@ -2361,6 +2394,16 @@ def analyze_video(video_path: str, pro: str) -> Dict:
 @app.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok", "model": MODEL_PATH}
+
+
+@app.get("/training-advice/status")
+def training_advice_status() -> Dict:
+    return get_local_training_advisor().status()
+
+
+@app.post("/training-advice")
+def training_advice(payload: TrainingAdviceRequest) -> Dict:
+    return get_local_training_advisor().advise(payload.model_dump())
 
 
 @app.post("/analyze")

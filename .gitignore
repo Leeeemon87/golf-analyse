@@ -31,6 +31,7 @@ Leeeemon87.github.io/
 backend/assets/uploaded_videos/
 backend/assets/pro_refs/*/source_media/
 reports/.final_report_work/
+tmp/
 capstone_guidelines_extract.txt
 
 # Superseded submission packages kept only on the local machine

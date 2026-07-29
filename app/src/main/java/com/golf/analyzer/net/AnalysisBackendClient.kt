@@ -8,11 +8,15 @@ import android.util.Base64
 import com.golf.analyzer.SwingPhase
 import com.golf.analyzer.data.BiomechanicsData
 import com.golf.analyzer.data.CapturedPose
+import com.golf.analyzer.data.LocalTrainingAdvice
+import com.golf.analyzer.data.LocalTrainingRecommendation
+import com.golf.analyzer.data.PersonalizedTrainingPlan
 import com.golf.analyzer.data.ProComparison
 import com.golf.analyzer.data.ScorePhaseSummary
 import com.golf.analyzer.data.ScoreSummary
 import com.golf.analyzer.data.SwingScore
 import com.golf.analyzer.data.SwingTempoAnalysis
+import com.golf.analyzer.data.TrainingPoseScore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -164,6 +168,102 @@ class AnalysisBackendClient(
         }
 
         return parseResult(JSONObject(body))
+    }
+
+    fun requestTrainingAdvice(
+        sessionScore: Float,
+        comparisonPlayer: String,
+        poses: List<TrainingPoseScore>,
+        plan: PersonalizedTrainingPlan,
+        tempo: SwingTempoAnalysis?
+    ): LocalTrainingAdvice {
+        val requestJson = JSONObject().apply {
+            put("sessionScore", sessionScore.toDouble())
+            put("comparisonPlayer", comparisonPlayer)
+            put("phases", JSONArray().apply {
+                poses.forEach { pose ->
+                    put(JSONObject().apply {
+                        put("phaseName", pose.phaseName)
+                        put("displayName", pose.displayName)
+                        put("chineseName", pose.chineseName)
+                        put("score", pose.score.toDouble())
+                        pose.coachTip?.takeIf { it.isNotBlank() }?.let { put("coachTip", it) }
+                    })
+                }
+            })
+            put("exercises", JSONArray().apply {
+                plan.exercises.forEach { exercise ->
+                    put(JSONObject().apply {
+                        put("title", exercise.title)
+                        put("reason", exercise.reason)
+                        put("instructions", exercise.instructions)
+                        put("durationMinutes", exercise.durationMinutes)
+                    })
+                }
+            })
+            tempo?.let {
+                put("tempo", JSONObject().apply {
+                    put("ratio", it.ratio.toDouble())
+                    put("score", it.score.toDouble())
+                    put("rating", it.rating)
+                    put("advice", JSONArray(it.advice))
+                })
+            }
+        }
+        val connection = (URL("$baseUrl/training-advice").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5_000
+            readTimeout = 120_000
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        connection.outputStream.use { output ->
+            output.write(requestJson.toString().toByteArray(Charsets.UTF_8))
+        }
+        val responseCode = connection.responseCode
+        val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+        val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        connection.disconnect()
+        if (responseCode !in 200..299) {
+            val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+            throw IllegalStateException(
+                detail?.takeIf { it.isNotBlank() } ?: "训练建议生成失败: HTTP $responseCode"
+            )
+        }
+        val root = JSONObject(body)
+        val recommendationJson = root.optJSONArray("recommendations") ?: JSONArray()
+        val recommendations = buildList {
+            for (index in 0 until recommendationJson.length()) {
+                recommendationJson.optJSONObject(index)?.let { item ->
+                    val title = item.optString("title").trim()
+                    val action = item.optString("action").trim()
+                    if (title.isNotEmpty() && action.isNotEmpty()) {
+                        add(
+                            LocalTrainingRecommendation(
+                                title = title,
+                                action = action,
+                                reason = item.optString("reason").trim()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        if (recommendations.isEmpty()) {
+            throw IllegalStateException("训练建议响应不完整")
+        }
+        return LocalTrainingAdvice(
+            summary = root.optString("summary", "已根据本轮结果生成训练重点。"),
+            recommendations = recommendations,
+            safetyNote = root.optString("safetyNote"),
+            generator = root.optString("generator", "rule-fallback"),
+            model = root.optString("model", "Qwen2.5-0.5B-Instruct Q4_K_M"),
+            inferenceMs = root.optDouble("inferenceMs", 0.0).toFloat(),
+            fallbackReason = root.optString("fallbackReason")
+                .trim()
+                .takeIf { it.isNotEmpty() && it != "null" }
+        )
     }
 
     fun loadLastAnalysis(): BackendAnalysisResult? {

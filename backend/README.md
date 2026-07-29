@@ -20,6 +20,13 @@ The Android emulator reaches this service at `http://10.0.2.2:8000`.
 ## API
 
 - `GET /health`
+- `GET /training-advice/status`
+- `POST /training-advice`
+  - Uses the local Qwen2.5 0.5B GGUF model to turn measured phase/tempo data
+    and deterministic drills into concise Chinese coaching advice.
+  - Automatically falls back to the supplied rule-based drills if the model
+    or runtime is unavailable, so the training page never depends on generative
+    inference to open.
 - `POST /analyze?pro=Rory%20McIlroy`
   - multipart field: `video`
   - `pro` can be any supported player in `PRO_STANDARDS`.
@@ -29,6 +36,45 @@ The Android emulator reaches this service at `http://10.0.2.2:8000`.
   - `mode=video` extracts eight standard action stills from a pro swing video.
 
 The backend returns the selected swing frames, biomechanics, scores, a sequence summary image, and per-position comparison advice.
+
+## Local Training-Advice Model
+
+The optional training adviser runs fully on the local computer. It uses the
+official Apache-2.0-licensed
+`Qwen/Qwen2.5-0.5B-Instruct-GGUF` model with the `Q4_K_M` quantization. The model
+file is stored at:
+
+```text
+backend/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+```
+
+Install the official `llama.cpp` Windows runtime once:
+
+```powershell
+winget install --id ggml.llamacpp --exact --source winget
+```
+
+Starting the FastAPI service is unchanged. On the first `/training-advice`
+request, the backend launches `llama-server` on localhost port `8091`, waits for
+the model to become ready, and then calls its OpenAI-compatible chat endpoint.
+The default configuration is CPU-friendly: 2,048-token context, batch size 256,
+one parallel request, and up to eight CPU threads.
+
+To use a different local model or port:
+
+```powershell
+$env:GOLF_TRAINING_MODEL_PATH = "D:\models\another-model.gguf"
+$env:GOLF_LLAMA_SERVER_URL = "http://127.0.0.1:8092"
+python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+The model is an explanation layer, not a scoring layer. It receives only the
+authoritative session score, phase scores, tempo result, and rule-based drills.
+Its prompt forbids invented measurements and medical diagnosis and generates
+only one short priority summary plus up to two focus reasons. Concrete actions,
+repetition counts, and the warm-up/safety note always come from deterministic
+application logic. This smaller output reduced the verified real Android
+request to 7.4-8.7 seconds on the Ryzen 9 5900HX development computer.
 
 Key-frame extraction uses the `wrist-trajectory-v2` pipeline. It preserves the source aspect ratio with letterboxing, maps normalized model coordinates back to the original frame, detects address/top/transition/impact/finish from the wrist trajectory, and keeps all selected phase times inside one monotonic swing window. API responses include `analysisDiagnostics` with the detected anchors and selected timestamps for verification.
 
