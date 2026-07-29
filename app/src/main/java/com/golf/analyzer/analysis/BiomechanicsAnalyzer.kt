@@ -14,7 +14,6 @@ class BiomechanicsAnalyzer {
         val (lsx, lsy) = px(5);  val (rsx, rsy) = px(6)
         val (lhx, lhy) = px(11); val (rhx, rhy) = px(12)
         val (lwx, _)   = px(9);  val (rwx, _)   = px(10)
-        val (nx,  _)   = px(0)
         val (lax, _)   = px(15); val (rax, _)   = px(16)
 
         val shoulderAngle = Math.toDegrees(
@@ -23,7 +22,7 @@ class BiomechanicsAnalyzer {
         val hipAngle = Math.toDegrees(
             atan2((rhy - lhy).toDouble(), (rhx - lhx).toDouble())
         ).toFloat()
-        val xFactor = abs(shoulderAngle - hipAngle)
+        val xFactor = circularAngleDistance(shoulderAngle, hipAngle)
 
         val hipMidX = (lhx + rhx) / 2f
         val hipMidY = (lhy + rhy) / 2f
@@ -35,13 +34,17 @@ class BiomechanicsAnalyzer {
 
         val lArm   = abs(lsx - lwx)
         val rArm   = abs(rsx - rwx)
-        val armSym = 1f - abs(lArm - rArm) / (max(lArm, rArm) + 1e-6f)
+        val armSym = (1f - abs(lArm - rArm) / (max(lArm, rArm) + 1e-6f)).coerceIn(0f, 1f)
 
-        val headOff  = abs(nx - shMidX) / (abs(rsx - lsx) + 1e-6f)
+        val visibleHeadX = (0..4)
+            .filter { kps[it].score > 0.1f }
+            .map { kps[it].x * imgW }
+        val headMidX = visibleHeadX.takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: shMidX
+        val headOff = (abs(headMidX - shMidX) / (abs(rsx - lsx) + 1e-6f)).coerceIn(0f, 2f)
 
         val ld   = abs(lax - hipMidX)
         val rd   = abs(rax - hipMidX)
-        val wBal = 1f - abs(ld - rd) / (ld + rd + 1e-6f)
+        val wBal = (1f - abs(ld - rd) / (ld + rd + 1e-6f)).coerceIn(0f, 1f)
 
         if (angleHistory.size >= 60) angleHistory.removeFirst()
         angleHistory.addLast(xFactor)
@@ -59,4 +62,7 @@ class BiomechanicsAnalyzer {
             xfStretch     = xfStretch
         )
     }
+
+    private fun circularAngleDistance(first: Float, second: Float): Float =
+        abs((first - second + 180f).mod(360f) - 180f)
 }

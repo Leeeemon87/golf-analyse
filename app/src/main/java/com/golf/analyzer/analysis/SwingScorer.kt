@@ -2,21 +2,26 @@ package com.golf.analyzer.analysis
 
 import com.golf.analyzer.data.BiomechanicsData
 import com.golf.analyzer.data.SwingScore
+import com.golf.analyzer.SwingPhase
 import kotlin.math.abs
 
 class SwingScorer {
 
     private data class Standard(val lo: Float, val hi: Float, val weight: Float)
 
-    private val standards = mapOf(
-        "xFactor"       to Standard(45f,   60f,  0.30f),
-        "spineTilt"     to Standard(14f,   22f,  0.15f),
-        "armSymmetry"   to Standard(0.85f,  1f,  0.15f),
-        "headOffset"    to Standard(0f,  0.15f,  0.20f),
-        "weightBalance" to Standard(0.7f,   1f,  0.20f)
-    )
-
-    fun compute(bio: BiomechanicsData): SwingScore {
+    fun compute(bio: BiomechanicsData, phase: SwingPhase? = null): SwingScore {
+        val xFactorRange = when (phase) {
+            SwingPhase.SETUP, SwingPhase.ADDRESS -> 0f to 20f
+            SwingPhase.TAKEAWAY, SwingPhase.FINISH -> 0f to 30f
+            else -> 0f to 55f
+        }
+        val standards = mapOf(
+            "xFactor"       to Standard(xFactorRange.first, xFactorRange.second, 0.15f),
+            "spineTilt"     to Standard(5f, 48f, 0.20f),
+            "armSymmetry"   to Standard(0.45f, 1f, 0.20f),
+            "headOffset"    to Standard(0f, 1f, 0.20f),
+            "weightBalance" to Standard(0.35f, 1f, 0.25f)
+        )
         val values = mapOf(
             "xFactor"       to bio.xFactor,
             "spineTilt"     to bio.spineTilt,
